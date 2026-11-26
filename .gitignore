@@ -1,0 +1,27 @@
+# binaries
+/bin/
+/dist/
+/gridwatch
+
+# go
+*.test
+*.out
+coverage.html
+
+# local configs, secrets and run results
+/gridwatch.yaml
+/.env*
+/runs/
+
+# internal notes, not for publication
+/IMPLEMENTATION_PLAN.md
+/docs-internal/
+
+# editors / os
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# local assistant instructions
+/CLAUDE.md
