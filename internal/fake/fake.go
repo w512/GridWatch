@@ -1,0 +1,119 @@
+// Package fake is an OpenAI-compatible server with controllable timing, for
+// tests and for trying the interface without a model.
+package fake
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Server answers like a llama-server whose speed you choose. A token is four
+// characters of prompt.
+type Server struct {
+	APIKey        string
+	PrefillTPS    float64 // 0: instant
+	DecodeTPS     float64 // 0: instant
+	TokensInChunk int     // like speculative decoding; default 1
+	Context       int     // 0: unlimited
+	Slots         int     // parallel requests; 0: unlimited
+	NoUsage       bool
+	NoTimings     bool
+
+	sem chan struct{}
+}
+
+// Handler serves /v1/models, /v1/chat/completions and /props.
+func (s *Server) Handler() http.Handler {
+	if s.Slots > 0 {
+		s.sem = make(chan struct{}, s.Slots)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"fake-model"}]}`)
+	})
+	mux.HandleFunc("GET /props", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"default_generation_settings":{"n_ctx":%d},"total_slots":%d,"model_path":"/models/fake-model.gguf"}`, s.Context, s.Slots)
+	})
+	mux.HandleFunc("POST /v1/chat/completions", s.chat)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.APIKey != "" && r.Header.Get("Authorization") != "Bearer "+s.APIKey {
+			// Echoes the header, as careless servers do.
+			http.Error(w, "bad key: "+r.Header.Get("Authorization"), http.StatusUnauthorized)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Messages  []struct{ Content string }
+		MaxTokens int `json:"max_tokens"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	chars := 0
+	for _, m := range req.Messages {
+		chars += len(m.Content)
+	}
+	prompt := chars/4 + 8
+	if s.Context > 0 && prompt > s.Context {
+		http.Error(w, `{"error":{"message":"request exceeds the available context size"}}`, http.StatusBadRequest)
+		return
+	}
+	if s.sem != nil {
+		select {
+		case s.sem <- struct{}{}:
+			defer func() { <-s.sem }()
+		case <-r.Context().Done():
+			return
+		}
+	}
+	wait := func(tokens int, tps float64) bool {
+		if tps <= 0 {
+			return r.Context().Err() == nil
+		}
+		select {
+		case <-time.After(time.Duration(float64(tokens) / tps * float64(time.Second))):
+			return true
+		case <-r.Context().Done():
+			return false
+		}
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	flush := w.(http.Flusher)
+	send := func(v any) {
+		b, _ := json.Marshal(v)
+		fmt.Fprintf(w, "data: %s\n\n", b)
+		flush.Flush()
+	}
+	flush.Flush()
+	if !wait(prompt, s.PrefillTPS) {
+		return
+	}
+	step := max(1, s.TokensInChunk)
+	for sent := 0; sent < req.MaxTokens; {
+		n := min(step, req.MaxTokens-sent)
+		if sent > 0 && !wait(n, s.DecodeTPS) {
+			return
+		}
+		sent += n
+		send(map[string]any{"model": "fake-model", "choices": []any{map[string]any{"delta": map[string]any{"content": strings.Repeat("word ", n)}}}})
+	}
+	send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "length"}}})
+	last := map[string]any{"choices": []any{}}
+	if !s.NoUsage {
+		last["usage"] = map[string]any{"prompt_tokens": prompt, "completion_tokens": req.MaxTokens}
+	}
+	if !s.NoTimings {
+		last["timings"] = map[string]any{"prompt_n": prompt, "prompt_per_second": s.PrefillTPS, "predicted_n": req.MaxTokens, "predicted_per_second": s.DecodeTPS}
+	}
+	send(last)
+	fmt.Fprint(w, "data: [DONE]\n\n")
+	flush.Flush()
+}
