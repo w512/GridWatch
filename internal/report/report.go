@@ -1,0 +1,229 @@
+// Package report holds the result of a run. The JSON form is the source of
+// truth: every other presentation is made from it.
+package report
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/w512/gridwatch/internal/client"
+	"github.com/w512/gridwatch/internal/prompt"
+	"github.com/w512/gridwatch/internal/stats"
+)
+
+// Schema is the version of the JSON layout.
+const Schema = 1
+
+// Run is one bench run.
+type Run struct {
+	Schema   int       `json:"schema"`
+	Version  string    `json:"gridwatch_version"`
+	Started  time.Time `json:"started"`
+	Finished time.Time `json:"finished,omitzero"`
+
+	Target      Target             `json:"target"`
+	Server      Server             `json:"server"`
+	Suite       string             `json:"suite"`
+	Repeat      int                `json:"repeat"`
+	Calibration prompt.Calibration `json:"calibration"`
+	Tests       []*Test            `json:"tests"`
+	Warnings    []string           `json:"warnings,omitempty"`
+}
+
+// Target identifies what was measured. It never holds credentials.
+type Target struct {
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Model string `json:"requested_model,omitempty"`
+	TLS   string `json:"tls"`
+	Notes string `json:"notes,omitempty"`
+}
+
+// Server is what the server told about itself.
+type Server struct {
+	Models      []string      `json:"models,omitempty"`
+	ServedModel string        `json:"served_model,omitempty"`
+	Props       *client.Props `json:"props,omitempty"`
+	Context     int           `json:"context,omitempty"`
+}
+
+// Test is one test of the suite.
+type Test struct {
+	ID     string   `json:"id"`
+	Title  string   `json:"title"`
+	Points []*Point `json:"points"`
+	Note   string   `json:"note,omitempty"`
+}
+
+// Point is one setting of a test, for example a prompt length.
+type Point struct {
+	Label   string   `json:"label"`
+	Value   int      `json:"value"`
+	Samples []Sample `json:"samples,omitempty"`
+	Skipped string   `json:"skipped,omitempty"`
+	Error   string   `json:"error,omitempty"`
+
+	TTFT          stats.Summary `json:"ttft_ms"`
+	PrefillTPS    stats.Summary `json:"prefill_tps"`
+	DecodeTPS     stats.Summary `json:"decode_tps"`
+	ServerPrefill stats.Summary `json:"server_prefill_tps"`
+	ServerDecode  stats.Summary `json:"server_decode_tps"`
+	AggregateTPS  stats.Summary `json:"aggregate_tps"`
+}
+
+// Sample is one repetition. Zero means "not measured".
+type Sample struct {
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	CachedTokens     int     `json:"cached_tokens,omitempty"`
+	TTFTms           float64 `json:"ttft_ms"`
+	FirstContentMs   float64 `json:"first_content_ms,omitempty"`
+	TotalMs          float64 `json:"total_ms"`
+
+	PrefillTPS       float64 `json:"prefill_tps,omitempty"`
+	DecodeTPS        float64 `json:"decode_tps,omitempty"`
+	ServerPrefillTPS float64 `json:"server_prefill_tps,omitempty"`
+	ServerDecodeTPS  float64 `json:"server_decode_tps,omitempty"`
+	AggregateTPS     float64 `json:"aggregate_tps,omitempty"`
+	DraftN           int     `json:"draft_n,omitempty"`
+	DraftAccepted    int     `json:"draft_accepted,omitempty"`
+
+	GapP50ms float64 `json:"gap_p50_ms,omitempty"`
+	GapP90ms float64 `json:"gap_p90_ms,omitempty"`
+	GapMaxms float64 `json:"gap_max_ms,omitempty"`
+	Stalls   int     `json:"stalls,omitempty"` // gaps over 250 ms
+
+	Flags []string `json:"flags,omitempty"`
+}
+
+// Summarise recomputes the point's aggregates from its samples.
+func (p *Point) Summarise() {
+	of := func(get func(Sample) float64) stats.Summary {
+		v := make([]float64, len(p.Samples))
+		for i, s := range p.Samples {
+			v[i] = get(s)
+		}
+		return stats.Of(v)
+	}
+	p.TTFT = of(func(s Sample) float64 { return s.TTFTms })
+	p.PrefillTPS = of(func(s Sample) float64 { return s.PrefillTPS })
+	p.DecodeTPS = of(func(s Sample) float64 { return s.DecodeTPS })
+	p.ServerPrefill = of(func(s Sample) float64 { return s.ServerPrefillTPS })
+	p.ServerDecode = of(func(s Sample) float64 { return s.ServerDecodeTPS })
+	p.AggregateTPS = of(func(s Sample) float64 { return s.AggregateTPS })
+}
+
+// Flags lists the distinct flags of the point's samples.
+func (p *Point) Flags() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range p.Samples {
+		for _, f := range s.Flags {
+			if !seen[f] {
+				seen[f] = true
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+// Save writes the run as JSON, replacing path atomically.
+func (r *Run) Save(path string) error {
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Load reads a run saved by Save.
+func Load(path string) (*Run, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	r := &Run{}
+	if err := json.Unmarshal(b, r); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if r.Schema != Schema {
+		return nil, fmt.Errorf("%s: schema %d, this build reads %d", path, r.Schema, Schema)
+	}
+	return r, nil
+}
+
+// Num formats a measurement, or "–" when there is none.
+func Num(v float64) string {
+	switch {
+	case v <= 0:
+		return "–"
+	case v < 100:
+		return fmt.Sprintf("%.1f", v)
+	default:
+		return fmt.Sprintf("%.0f", v)
+	}
+}
+
+// WriteText prints the run as plain tables: medians, client side unless marked.
+func (r *Run) WriteText(w io.Writer) {
+	fmt.Fprintf(w, "%s  %s  model %s  suite %s ×%d\n", r.Target.Name, r.Target.URL, r.ModelName(), r.Suite, r.Repeat)
+	for _, t := range r.Tests {
+		fmt.Fprintf(w, "\n%s\n", t.Title)
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+		fmt.Fprintln(tw, "point\tTTFT ms\tprefill t/s\tdecode t/s\tsrv prefill\tsrv decode\ttotal t/s\t")
+		var notes []string
+		for _, p := range t.Points {
+			if p.Skipped != "" || p.Error != "" {
+				notes = append(notes, fmt.Sprintf("  %s: %s%s", p.Label, p.Skipped, p.Error))
+			}
+			if len(p.Samples) == 0 {
+				continue
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n", p.Label, Num(p.TTFT.Median), Num(p.PrefillTPS.Median),
+				Num(p.DecodeTPS.Median), Num(p.ServerPrefill.Median), Num(p.ServerDecode.Median), Num(p.AggregateTPS.Median))
+			if f := p.Flags(); len(f) > 0 {
+				notes = append(notes, fmt.Sprintf("  %s: %s", p.Label, strings.Join(f, "; ")))
+			}
+		}
+		tw.Flush()
+		if t.Note != "" {
+			notes = append(notes, "  "+t.Note)
+		}
+		for _, n := range notes {
+			fmt.Fprintln(w, n)
+		}
+	}
+	if len(r.Warnings) > 0 {
+		fmt.Fprintln(w, "\nWarnings:")
+		for _, s := range r.Warnings {
+			fmt.Fprintln(w, "  "+s)
+		}
+	}
+}
+
+// ModelName is the best name known for the measured model.
+func (r *Run) ModelName() string {
+	switch {
+	case r.Server.Props != nil && r.Server.Props.Model != "":
+		return r.Server.Props.Model
+	case r.Server.ServedModel != "":
+		return r.Server.ServedModel
+	case r.Target.Model != "":
+		return r.Target.Model
+	}
+	return "unknown"
+}
