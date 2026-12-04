@@ -1,0 +1,203 @@
+// Package runner executes a suite against one server and records the result.
+// It knows nothing about the terminal: the TUI and headless mode both consume
+// its events.
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"sync"
+	"time"
+
+	"github.com/w512/gridwatch/internal/client"
+	"github.com/w512/gridwatch/internal/prompt"
+	"github.com/w512/gridwatch/internal/report"
+	"github.com/w512/gridwatch/internal/suite"
+)
+
+// Options of a run.
+type Options struct {
+	Client  *client.Client
+	Target  report.Target
+	Version string
+	Suite   string
+	Tests   []suite.Test
+	Repeat  int
+	Context int // tokens per request; 0: ask the server
+	Pause   time.Duration
+	Timeout time.Duration
+	Out     string // JSON path, rewritten as results arrive; empty: do not save
+}
+
+// Runner executes one run.
+type Runner struct {
+	opts   Options
+	events chan suite.Event
+
+	mu     sync.Mutex
+	skip   context.CancelFunc
+	resume chan struct{} // non-nil while paused
+	saveOK bool
+}
+
+// New prepares a run.
+func New(o Options) *Runner {
+	return &Runner{opts: o, events: make(chan suite.Event, 256), saveOK: true}
+}
+
+// Events delivers the run's events and is closed when Run returns. It must be
+// consumed.
+func (r *Runner) Events() <-chan suite.Event { return r.events }
+
+// Skip abandons the current test.
+func (r *Runner) Skip() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.skip != nil {
+		r.skip()
+	}
+}
+
+// TogglePause pauses before the next request, or resumes. It reports the new
+// state.
+func (r *Runner) TogglePause() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.resume != nil {
+		close(r.resume)
+		r.resume = nil
+		return false
+	}
+	r.resume = make(chan struct{})
+	return true
+}
+
+func (r *Runner) wait(ctx context.Context) error {
+	r.mu.Lock()
+	ch := r.resume
+	r.mu.Unlock()
+	if ch != nil {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+		}
+	}
+	return ctx.Err()
+}
+
+func (r *Runner) emit(e suite.Event) {
+	if e.Kind == suite.Progress {
+		// Never let a slow screen delay reading the stream.
+		select {
+		case r.events <- e:
+		default:
+		}
+		return
+	}
+	r.events <- e
+}
+
+func (r *Runner) say(format string, a ...any) {
+	r.emit(suite.Event{Kind: suite.Message, Text: fmt.Sprintf(format, a...)})
+}
+
+// Run executes the suite. The returned report is usable even with an error: it
+// holds everything measured before the run stopped.
+func (r *Runner) Run(ctx context.Context) (*report.Run, error) {
+	defer close(r.events)
+	o := r.opts
+	run := &report.Run{
+		Schema: report.Schema, Version: o.Version, Started: time.Now().UTC().Truncate(time.Second),
+		Target: o.Target, Suite: o.Suite, Repeat: o.Repeat,
+	}
+	save := func() {
+		if o.Out == "" || !r.saveOK {
+			return
+		}
+		if err := run.Save(o.Out); err != nil {
+			r.saveOK = false
+			r.say("cannot save %s: %v", o.Out, err)
+		}
+	}
+
+	// What the server says about itself; all of it optional.
+	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	if models, err := o.Client.Models(probeCtx); err == nil {
+		run.Server.Models = models
+	}
+	if props, err := o.Client.Props(probeCtx); err == nil && props.ContextPerSlot > 0 {
+		run.Server.Props = &props
+	}
+	cancel()
+	run.Server.Context = o.Context
+	if run.Server.Context == 0 && run.Server.Props != nil {
+		run.Server.Context = run.Server.Props.ContextPerSlot
+	}
+
+	r.say("calibrating prompt length")
+	calibration, served, err := calibrate(ctx, o.Client, o.Timeout)
+	if err != nil {
+		return run, fmt.Errorf("server did not answer the first request: %w", err)
+	}
+	run.Calibration, run.Server.ServedModel = calibration, served
+	if !calibration.Measured {
+		run.Warnings = append(run.Warnings, "no usage from the server: prompt lengths are approximate")
+	}
+
+	env := &suite.Env{
+		Client: o.Client, Calibration: calibration, Context: run.Server.Context,
+		Repeat: o.Repeat, Pause: o.Pause, Timeout: o.Timeout,
+		Emit: r.emit, Wait: r.wait, Changed: save,
+	}
+	for _, t := range o.Tests {
+		if ctx.Err() != nil {
+			break
+		}
+		testCtx, skip := context.WithCancel(ctx)
+		r.mu.Lock()
+		r.skip = skip
+		r.mu.Unlock()
+		out := &report.Test{ID: t.ID, Title: t.Title}
+		run.Tests = append(run.Tests, out)
+		t.Run(testCtx, env, out)
+		if testCtx.Err() != nil && ctx.Err() == nil {
+			out.Note = "skipped by the user"
+		}
+		skip()
+		save()
+	}
+	if ctx.Err() != nil {
+		run.Warnings = append(run.Warnings, "run interrupted: results are partial")
+	}
+	run.Finished = time.Now().UTC().Truncate(time.Second)
+	save()
+	if !r.saveOK {
+		return run, errors.New("the report could not be saved")
+	}
+	return run, ctx.Err()
+}
+
+func calibrate(ctx context.Context, c *client.Client, timeout time.Duration) (prompt.Calibration, string, error) {
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	sizes := [2]int{2000, 12000}
+	var tokens [2]int
+	served := ""
+	for i, n := range sizes {
+		user := fmt.Sprintf("[%016x]\n%s", rand.Uint64(), prompt.Filler(n, uint64(i+1)))
+		res, err := c.Chat(ctx, client.Request{User: user, MaxTokens: 1}, nil)
+		if err != nil {
+			return prompt.Calibration{}, "", err
+		}
+		served = res.Model
+		if res.Usage != nil {
+			tokens[i] = res.Usage.PromptTokens
+		}
+	}
+	return prompt.Fit(sizes[0], tokens[0], sizes[1], tokens[1]), served, nil
+}
