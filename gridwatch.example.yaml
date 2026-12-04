@@ -1,0 +1,16 @@
+# Copy to gridwatch.yaml (ignored by git) or ~/.config/gridwatch/config.yaml.
+# API keys are not written here: api_key_env names the variable that holds one.
+
+# env_file: .env
+
+targets:
+  local:
+    url: http://127.0.0.1:8080/v1
+    notes: llama-server on this machine
+
+  appliance:
+    url: https://192.168.1.50:8443/v1
+    api_key_env: APPLIANCE_API_KEY
+    tls_pin: "sha256:…"   # gridwatch pin https://192.168.1.50:8443
+    model: default
+    # context: 131072     # only if the server does not report it
