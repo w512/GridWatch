@@ -1,0 +1,335 @@
+// Command gridwatch measures local LLM servers through their OpenAI-compatible
+// API.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/w512/gridwatch/internal/client"
+	"github.com/w512/gridwatch/internal/config"
+	"github.com/w512/gridwatch/internal/prompt"
+	"github.com/w512/gridwatch/internal/report"
+	"github.com/w512/gridwatch/internal/runner"
+	"github.com/w512/gridwatch/internal/suite"
+	"github.com/w512/gridwatch/internal/tui"
+)
+
+var version = "dev"
+
+const usage = `gridwatch measures local LLM servers through their OpenAI-compatible API.
+
+Usage:
+  gridwatch bench   [-target NAME | -url URL] [-suite quick|standard|LIST] [-headless]
+  gridwatch probe   [-target NAME | -url URL]   one short request: what the server offers
+  gridwatch report  RUN.json                    print a saved run
+  gridwatch pin     https://host:port           certificate fingerprint for tls_pin
+  gridwatch targets                             list targets from the config
+  gridwatch version
+
+Run "gridwatch bench -h" for the flags. A URL, API key variable and pin can be
+given on the command line instead of a config file.
+`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		if errors.Is(err, context.Canceled) {
+			os.Exit(130)
+		}
+		fmt.Fprintln(os.Stderr, "gridwatch:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		fmt.Print(usage)
+		return nil
+	}
+	switch args[0] {
+	case "bench":
+		return bench(ctx, args[1:])
+	case "probe":
+		return probe(ctx, args[1:])
+	case "pin":
+		return pin(ctx, args[1:])
+	case "report":
+		if len(args) != 2 {
+			return errors.New("usage: gridwatch report RUN.json")
+		}
+		r, err := report.Load(args[1])
+		if err != nil {
+			return err
+		}
+		r.WriteText(os.Stdout)
+		return nil
+	case "targets":
+		return targets(args[1:])
+	case "version":
+		fmt.Println("gridwatch", version)
+		return nil
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+		return nil
+	}
+	return fmt.Errorf("unknown command %q (see gridwatch help)", args[0])
+}
+
+type targetFlags struct {
+	config, target, url, model, keyEnv, pin, class string
+	insecure                                       bool
+}
+
+func (f *targetFlags) register(fs *flag.FlagSet) {
+	fs.StringVar(&f.config, "config", "", "config file (default ./gridwatch.yaml, then ~/.config/gridwatch/config.yaml)")
+	fs.StringVar(&f.target, "target", "", "target name from the config")
+	fs.StringVar(&f.url, "url", "", "base URL, e.g. http://127.0.0.1:8080/v1")
+	fs.StringVar(&f.model, "model", "", "model id to request")
+	fs.StringVar(&f.keyEnv, "api-key-env", "", "environment variable holding the API key")
+	fs.StringVar(&f.pin, "pin", "", "SHA-256 fingerprint of the server certificate")
+	fs.BoolVar(&f.insecure, "insecure", false, "do not verify TLS (recorded in the report)")
+	fs.StringVar(&f.class, "class", "", "GridCore request class: interactive, background or batch")
+}
+
+type resolved struct {
+	client  *client.Client
+	target  report.Target
+	context int
+}
+
+func (f *targetFlags) resolve() (*resolved, error) {
+	cfg, err := config.Load(config.Find(f.config))
+	if err != nil {
+		return nil, err
+	}
+	var t config.Target
+	name := f.target
+	switch {
+	case name != "" && f.url != "":
+		return nil, errors.New("give either -target or -url, not both")
+	case name != "":
+		var ok bool
+		if t, ok = cfg.Targets[name]; !ok {
+			return nil, fmt.Errorf("no target %q in %q (have: %s)", name, cfg.Path, strings.Join(cfg.Names(), ", "))
+		}
+	case f.url != "":
+		t.URL, name = f.url, "adhoc"
+	default:
+		return nil, errors.New("give -target NAME or -url URL")
+	}
+	if f.model != "" {
+		t.Model = f.model
+	}
+	if f.keyEnv != "" {
+		t.APIKeyEnv = f.keyEnv
+	}
+	if f.pin != "" {
+		t.TLSPin = f.pin
+	}
+	t.Insecure = t.Insecure || f.insecure
+	key, err := cfg.Key(t.APIKeyEnv)
+	if err != nil {
+		return nil, err
+	}
+	o := client.Options{BaseURL: t.URL, APIKey: key, Model: t.Model, Pin: t.TLSPin, Insecure: t.Insecure && t.TLSPin == ""}
+	switch f.class {
+	case "":
+	case "interactive", "background", "batch":
+		o.Headers = map[string]string{"X-GridCore-Class": f.class}
+	default:
+		return nil, fmt.Errorf("unknown class %q", f.class)
+	}
+	c, err := client.New(o)
+	if err != nil {
+		return nil, err
+	}
+	tls := "system"
+	switch {
+	case strings.HasPrefix(t.URL, "http://"):
+		tls = "none"
+	case t.TLSPin != "":
+		tls = "pinned"
+	case t.Insecure:
+		tls = "NOT VERIFIED"
+	}
+	return &resolved{client: c, context: t.Context,
+		target: report.Target{Name: name, URL: c.SafeURL(), Model: t.Model, TLS: tls, Notes: t.Notes}}, nil
+}
+
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+func bench(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
+	var tf targetFlags
+	tf.register(fs)
+	preset := fs.String("suite", "quick", "quick, standard or a list: prefill,decode,concurrency")
+	repeat := fs.Int("repeat", 3, "measured repetitions of every point")
+	ctxTokens := fs.Int("ctx", 0, "context tokens per request, if the server does not report it")
+	out := fs.String("out", "runs", "directory for the JSON report")
+	headless := fs.Bool("headless", false, "plain log instead of the terminal UI")
+	pause := fs.Duration("pause", time.Second, "pause between requests")
+	timeout := fs.Duration("timeout", 20*time.Minute, "limit for one request")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if *repeat < 1 {
+		return errors.New("-repeat must be at least 1")
+	}
+	tests, err := suite.Select(*preset)
+	if err != nil {
+		return err
+	}
+	r, err := tf.resolve()
+	if err != nil {
+		return err
+	}
+	if *ctxTokens > 0 {
+		r.context = *ctxTokens
+	}
+	path := filepath.Join(*out, fmt.Sprintf("run-%s-%s.json", unsafeName.ReplaceAllString(r.target.Name, "_"), time.Now().Format("20060102-150405")))
+	opts := runner.Options{
+		Client: r.client, Target: r.target, Version: version, Suite: *preset, Tests: tests,
+		Repeat: *repeat, Context: r.context, Pause: *pause, Timeout: *timeout, Out: path,
+	}
+	run := runner.New(opts)
+	var result *report.Run
+	if *headless || !isTerminal(os.Stdout) {
+		result, err = headlessRun(ctx, run)
+	} else {
+		result, err = tui.Bench(ctx, run, opts)
+	}
+	if result != nil && len(result.Tests) > 0 {
+		fmt.Println()
+		result.WriteText(os.Stdout)
+		fmt.Println("\nsaved", path)
+	}
+	return err
+}
+
+func isTerminal(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+func headlessRun(ctx context.Context, run *runner.Runner) (*report.Run, error) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for e := range run.Events() {
+			switch e.Kind {
+			case suite.TestStarted:
+				fmt.Println("==", e.Test)
+			case suite.SampleDone:
+				s := e.Sample
+				fmt.Printf("  %-5s %d/%d  prompt %d  ttft %s ms  prefill %s  decode %s  total %s t/s\n", e.Point, e.Rep, e.Reps,
+					s.PromptTokens, report.Num(s.TTFTms), report.Num(s.PrefillTPS), report.Num(s.DecodeTPS), report.Num(s.AggregateTPS))
+			case suite.Message:
+				fmt.Println("  " + e.Text)
+			}
+		}
+	}()
+	result, err := run.Run(ctx)
+	<-done
+	return result, err
+}
+
+func probe(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
+	var tf targetFlags
+	tf.register(fs)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	r, err := tf.resolve()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	fmt.Printf("target    %s  %s  (TLS: %s)\n", r.target.Name, r.target.URL, r.target.TLS)
+	if models, err := r.client.Models(ctx); err != nil {
+		fmt.Println("models    unavailable:", err)
+	} else {
+		fmt.Println("models   ", strings.Join(models, ", "))
+	}
+	if p, err := r.client.Props(ctx); err != nil || p.ContextPerSlot == 0 {
+		fmt.Println("props     not a llama-server /props")
+	} else {
+		fmt.Printf("props     %s, context %d per slot, %d slots, build %s\n", p.Model, p.ContextPerSlot, p.Slots, p.Build)
+	}
+	res, err := r.client.Chat(ctx, client.Request{
+		User: prompt.Build(prompt.Default, 0, uint64(time.Now().UnixNano()), 0, "Count from 1 to 30."), MaxTokens: 64}, nil)
+	if err != nil {
+		return err
+	}
+	s := suite.Measure(res, 64, false)
+	yes := func(b bool) string {
+		if b {
+			return "yes"
+		}
+		return "no"
+	}
+	fmt.Println("served   ", res.Model)
+	fmt.Printf("usage     %s (prompt %d, completion %d)\n", yes(res.Usage != nil), s.PromptTokens, s.CompletionTokens)
+	fmt.Printf("timings   %s\n", yes(res.Timings != nil))
+	fmt.Printf("reasoning %s\n", yes(res.Reasoning != ""))
+	fmt.Printf("speed     ttft %s ms, decode %s t/s, %d chunks\n", report.Num(s.TTFTms), report.Num(s.DecodeTPS), len(res.TokenTimes))
+	return nil
+}
+
+func pin(ctx context.Context, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: gridwatch pin https://host:port")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	c, err := client.FetchCertificate(ctx, args[0])
+	if err != nil {
+		return err
+	}
+	fmt.Printf("subject  %s\nexpires  %s\ntls_pin  %q\n", c.Subject, c.NotAfter, c.Pin)
+	fmt.Println("\nTrust this only if you fetched it over a network you control.")
+	return nil
+}
+
+func targets(args []string) error {
+	fs := flag.NewFlagSet("targets", flag.ContinueOnError)
+	path := fs.String("config", "", "config file")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	cfg, err := config.Load(config.Find(*path))
+	if err != nil {
+		return err
+	}
+	if len(cfg.Targets) == 0 {
+		return errors.New("no targets: copy gridwatch.example.yaml to gridwatch.yaml")
+	}
+	for _, n := range cfg.Names() {
+		fmt.Printf("%-20s %s  %s\n", n, cfg.Targets[n].URL, cfg.Targets[n].Notes)
+	}
+	return nil
+}
