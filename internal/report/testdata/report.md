@@ -1,4 +1,4 @@
-# GridWatch: alpha
+# [GridWatch](https://github.com/w512/GridWatch): alpha
 
 - Model: model-a
 - GPU: Card alpha, 24 GB

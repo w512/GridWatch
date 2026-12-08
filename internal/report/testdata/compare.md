@@ -1,4 +1,4 @@
-# GridWatch comparison: alpha, Beta box
+# [GridWatch](https://github.com/w512/GridWatch) comparison: alpha, Beta box
 
 **alpha**
 

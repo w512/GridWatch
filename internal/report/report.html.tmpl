@@ -14,6 +14,9 @@ body{margin:0;background:var(--page);color:var(--ink);font:14px/1.5 -apple-syste
 header{background:var(--card);border-bottom:1px solid var(--line);padding:14px 24px}
 header b{font-size:18px;margin-right:10px}
 header span{color:var(--soft)}
+a{color:inherit}
+header a{text-decoration:none}
+header a:hover{text-decoration:underline}
 main{max-width:920px;margin:0 auto;padding:16px}
 section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px;overflow-x:auto}
 h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--soft);margin:0 0 8px}
@@ -64,7 +67,7 @@ polyline.s5{stroke:var(--s5)}polyline.s6{stroke:var(--s6)}polyline.s7{stroke:var
 </style>
 </head>
 <body>
-<header><b>GridWatch</b><span>{{if .Compare}}comparison of {{len .Runs}} runs{{else}}{{(index .Runs 0).Label}}{{end}}</span></header>
+<header><b><a href="https://github.com/w512/GridWatch" rel="noreferrer">GridWatch</a></b><span>{{if .Compare}}comparison of {{len .Runs}} runs{{else}}{{(index .Runs 0).Label}}{{end}}</span></header>
 <main>
 <section>
 <h2>{{if .Compare}}Runs{{else}}Run{{end}}</h2>
@@ -115,7 +118,7 @@ polyline.s5{stroke:var(--s5)}polyline.s6{stroke:var(--s6)}polyline.s7{stroke:var
 <dt>Prompts</dt><dd>Generated text of a calibrated length, the same on every machine; a random first line keeps the cache from helping where it should not.</dd>
 <dt>Notes</dt><dd>Under each test: what was skipped, failed or could distort a figure.</dd>
 </dl>
-<p>Full definitions: docs/methodology.md of GridWatch.</p>
+<p>Full definitions: docs/methodology.md of <a href="https://github.com/w512/GridWatch" rel="noreferrer">GridWatch</a>.</p>
 </section>
 </main>
 </body>

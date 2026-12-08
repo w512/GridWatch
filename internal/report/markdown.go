@@ -45,7 +45,8 @@ func WriteMarkdown(w io.Writer, inputs []Input) error {
 		}
 	}
 
-	fmt.Fprintf(&b, "# %s\n\n", esc(p.Title))
+	// Every title starts with the program's name; the link goes on it.
+	fmt.Fprintf(&b, "# [GridWatch](https://github.com/w512/GridWatch)%s\n\n", esc(strings.TrimPrefix(p.Title, "GridWatch")))
 	for _, r := range p.Runs {
 		if p.Compare {
 			fmt.Fprintf(&b, "**%s**\n\n", esc(r.Label))
