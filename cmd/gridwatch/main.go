@@ -238,7 +238,11 @@ func headlessRun(ctx context.Context, run *runner.Runner) (*report.Run, error) {
 				fmt.Println("==", e.Test)
 			case suite.SampleDone:
 				s := e.Sample
-				fmt.Printf("  %-6s %d/%d  prompt %d  cached %d  ttft %s ms  prefill %s  decode %s  total %s t/s", e.Point, e.Rep, e.Reps,
+				rep := fmt.Sprintf("%d/%d", e.Rep, e.Reps)
+				if e.Reps == 0 { // as many as fit into a period
+					rep = fmt.Sprint(e.Rep)
+				}
+				fmt.Printf("  %-6s %s  prompt %d  cached %d  ttft %s ms  prefill %s  decode %s  total %s t/s", e.Point, rep,
 					s.PromptTokens, s.CachedTokens, report.Num(s.TTFTms), report.Num(s.PrefillTPS), report.Num(s.DecodeTPS), report.Num(s.AggregateTPS))
 				if s.DraftN > 0 {
 					fmt.Printf("  drafts %d/%d", s.DraftAccepted, s.DraftN)
