@@ -120,6 +120,10 @@ func (c *Client) do(ctx context.Context, method, u string, body []byte, class st
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+		// Servers close idle connections, sometimes just as the next request
+		// goes out. This empty entry is not sent; it lets net/http repeat a
+		// request on a fresh connection when a reused one answered nothing.
+		req.Header["Idempotency-Key"] = nil
 	}
 	if c.opts.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.opts.APIKey)

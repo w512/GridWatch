@@ -1,6 +1,6 @@
 # Methodology
 
-All times are taken with a monotonic clock on the client, from the moment the request is sent. Requests use streaming, `temperature: 0`, a fixed `seed` and `stream_options.include_usage`.
+All times are taken with a monotonic clock on the client, from the moment the request is sent. Requests use streaming, `temperature: 0`, a fixed `seed` and `stream_options.include_usage`. If a reused connection turns out to be closed before the server answers anything, the request is repeated on a new one; the clock keeps running from the first attempt.
 
 | Number | Definition |
 |---|---|
