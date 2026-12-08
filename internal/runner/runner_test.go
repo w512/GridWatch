@@ -277,7 +277,8 @@ func TestFullOnlyTests(t *testing.T) {
 		suite.Slots(4000, []int{0, 2}),
 		suite.Contention(),
 		suite.Idle([]int{1}),
-		suite.Thermal(300*time.Millisecond, 3),
+		// Long periods: on a slow machine one request must not fill a whole one.
+		suite.Thermal(1500*time.Millisecond, 3),
 	}})
 	go func() {
 		for range r.Events() {
