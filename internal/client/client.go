@@ -199,8 +199,20 @@ func (c *Client) Props(ctx context.Context) (Props, error) {
 
 // Message is an earlier turn of a conversation.
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string        `json:"role"`
+	Content    string        `json:"content"`
+	ToolCalls  []HistoryCall `json:"tool_calls,omitempty"`   // of an assistant
+	ToolCallID string        `json:"tool_call_id,omitempty"` // of a tool result
+}
+
+// HistoryCall is a tool call the assistant made earlier.
+type HistoryCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"` // "function"
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
 }
 
 // Tool is a function offered to the model.
@@ -312,9 +324,14 @@ func (c *Client) Chat(ctx context.Context, r Request, progress Progress) (*Resul
 	for _, m := range r.History {
 		messages = append(messages, m)
 	}
-	if len(r.Images) == 0 {
-		messages = append(messages, Message{Role: "user", Content: r.Preamble + r.User})
-	} else {
+	switch {
+	case len(r.Images) == 0:
+		// Without a user message the history ends the request, as when an
+		// agent sends a tool result.
+		if text := r.Preamble + r.User; text != "" {
+			messages = append(messages, Message{Role: "user", Content: text})
+		}
+	default:
 		var parts []map[string]any
 		if r.Preamble != "" {
 			parts = append(parts, map[string]any{"type": "text", "text": r.Preamble})

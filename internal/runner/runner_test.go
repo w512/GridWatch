@@ -411,3 +411,35 @@ func TestResume(t *testing.T) {
 		t.Error("a refused resume changed the file")
 	}
 }
+
+func TestReplay(t *testing.T) {
+	srv := httptest.NewServer((&fake.Server{Cache: true}).Handler())
+	defer srv.Close()
+	c, _ := client.New(client.Options{BaseURL: srv.URL + "/v1"})
+	r := runner.New(runner.Options{Client: c, Repeat: 2, Tests: []suite.Test{suite.Replay()}})
+	go func() {
+		for range r.Events() {
+		}
+	}()
+	run, err := r.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	test := run.Tests[0]
+	last := 0.0
+	for i, p := range test.Points {
+		if len(p.Samples) != 2 {
+			t.Fatalf("%s: %d samples, %s%s", p.Label, len(p.Samples), p.Skipped, p.Error)
+		}
+		if p.PromptTokens.Median <= last {
+			t.Errorf("%s: the context did not grow", p.Label)
+		}
+		if i > 0 && (p.CachedTokens < last*9/10 || len(p.Flags()) != 0) {
+			t.Errorf("%s: cached %v of %v, flags %v", p.Label, p.CachedTokens, last, p.Flags())
+		}
+		last = p.PromptTokens.Median
+	}
+	if last < 18000 || last > 28000 || test.SessionMs() <= 0 {
+		t.Errorf("session ends at %v tokens, %v ms", last, test.SessionMs())
+	}
+}

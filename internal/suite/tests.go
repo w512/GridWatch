@@ -226,6 +226,7 @@ var presets = map[string]func() []Test{
 	"standard": standard,
 	"full": func() []Test {
 		return append(standard(),
+			Replay(),
 			Slots(16*k, []int{0, 1, 2, 3}),
 			Contention(),
 			Idle([]int{60, 360, 900}),

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/w512/gridwatch/internal/client"
+	"github.com/w512/gridwatch/internal/prompt"
 )
 
 func TestCheckCalls(t *testing.T) {
@@ -27,5 +28,22 @@ func TestCheckCalls(t *testing.T) {
 	}
 	if checkCalls(nil, tools) == "" {
 		t.Error("no calls must not pass")
+	}
+}
+
+func TestAgentSession(t *testing.T) {
+	pending := false
+	for i, s := range agentSession {
+		// A step brings either a message or the result of the call before.
+		if (s.user == "") != pending {
+			t.Errorf("step %d does not follow the one before", i+1)
+		}
+		pending = s.call != ""
+		if pending {
+			c := scripted(&Env{Calibration: prompt.Default}, "id", s, 1, i)
+			if got := checkCalls([]client.ToolCall{{Name: c.Function.Name, Arguments: c.Function.Arguments}}, agentTools()); got != "" {
+				t.Errorf("step %d: %s", i+1, got)
+			}
+		}
 	}
 }

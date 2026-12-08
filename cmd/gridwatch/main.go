@@ -174,7 +174,7 @@ func bench(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
 	var tf targetFlags
 	tf.register(fs)
-	preset := fs.String("suite", "quick", "quick, standard, full or a list of tests: prefill,decode,spec,cache,vision,tools,concurrency,slots,contention,idle,thermal")
+	preset := fs.String("suite", "quick", "quick, standard, full or a list of tests: prefill,decode,spec,cache,vision,tools,concurrency,replay,slots,contention,idle,thermal")
 	repeat := fs.Int("repeat", 3, "measured repetitions of every point")
 	ctxTokens := fs.Int("ctx", 0, "context tokens per request, if the server does not report it")
 	out := fs.String("out", "runs", "directory for the JSON report")

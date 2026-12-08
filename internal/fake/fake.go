@@ -116,6 +116,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	chars := 0
 	var conversation strings.Builder
 	images := 0
+	for _, t := range req.Tools { // templates put them before the messages
+		chars += len(t)
+		conversation.Write(t)
+	}
 	for _, m := range req.Messages {
 		var text string
 		if json.Unmarshal(m.Content, &text) != nil {
@@ -134,9 +138,6 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if images > 0 && s.NoVision {
 		http.Error(w, `{"error":{"message":"image input is not supported"}}`, http.StatusInternalServerError)
 		return
-	}
-	for _, t := range req.Tools {
-		chars += len(t)
 	}
 	prompt := chars/4 + 8 + 256*images
 	if s.Context > 0 && prompt > s.Context {

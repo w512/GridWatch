@@ -93,6 +93,8 @@ type Point struct {
 	ValidTools int           `json:"valid_tool_samples,omitempty"`
 	ColdTTFT   stats.Summary `json:"cold_ttft_ms"`
 	AnswerTPS  stats.Summary `json:"answer_tps"`
+	Total      stats.Summary `json:"total_ms"`
+	Generated  stats.Summary `json:"completion_tokens"`
 }
 
 // Sample is one repetition. Zero means "not measured".
@@ -149,6 +151,8 @@ func (p *Point) Summarise() {
 	p.CachedTokens = stats.Quantile(cached, 0.5)
 	p.ColdTTFT = of(func(s Sample) float64 { return s.ColdTTFTms })
 	p.AnswerTPS = of(func(s Sample) float64 { return s.AnswerTPS })
+	p.Total = of(func(s Sample) float64 { return s.TotalMs })
+	p.Generated = of(func(s Sample) float64 { return float64(s.CompletionTokens) })
 	p.ToolCall = of(func(s Sample) float64 { return s.ToolCallMs })
 	p.DraftN, p.DraftAccepted, p.ValidTools = 0, 0, 0
 	for _, s := range p.Samples {
@@ -247,6 +251,8 @@ func (r *Run) WriteText(w io.Writer) {
 		switch t.ID {
 		case "cache":
 			fmt.Fprintln(tw, "point\tprompt\tcached\tTTFT ms\tof turn 1\t")
+		case "replay":
+			fmt.Fprintln(tw, "step\tprompt\tcached\tTTFT ms\tgenerated\ttotal ms\t")
 		case "slots":
 			fmt.Fprintln(tw, "other dialogues\tprompt\tcached\tTTFT ms\tof cold\t")
 		case "contention":
@@ -274,6 +280,9 @@ func (r *Run) WriteText(w io.Writer) {
 			case "cache":
 				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
 					Num(p.TTFT.Median), t.ofFirst(p))
+			case "replay":
+				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%.0f\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
+					Num(p.TTFT.Median), p.Generated.Median, Num(p.Total.Median))
 			case "slots":
 				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
 					Num(p.TTFT.Median), percent(p.TTFT.Median, p.ColdTTFT.Median))
@@ -301,6 +310,9 @@ func (r *Run) WriteText(w io.Writer) {
 			}
 		}
 		tw.Flush()
+		if total := t.SessionMs(); t.ID == "replay" && total > 0 {
+			notes = append(notes, fmt.Sprintf("  whole session: %.1f s of requests", total/1000))
+		}
 		if t.Note != "" {
 			notes = append(notes, "  "+t.Note)
 		}
@@ -361,6 +373,19 @@ func (t *Test) answerTimesFirst(p *Point) string {
 		return "–"
 	}
 	return fmt.Sprintf("%.2f", p.AnswerTPS.Median/first)
+}
+
+// SessionMs adds up the requests of a test whose points follow each other, or
+// returns zero if one is missing.
+func (t *Test) SessionMs() float64 {
+	sum := 0.0
+	for _, p := range t.Points {
+		if p.Total.Median <= 0 {
+			return 0
+		}
+		sum += p.Total.Median
+	}
+	return sum
 }
 
 // ModelName is the best name known for the measured model.

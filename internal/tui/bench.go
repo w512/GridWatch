@@ -210,6 +210,8 @@ func headline(test string, p *report.Point) string {
 		v = report.Num(p.TTFT.Median) + dim.Render(fmt.Sprintf(" ms ttft, call ready %s ms, valid %d/%d", report.Num(p.ToolCall.Median), p.ValidTools, len(p.Samples)))
 	case "vision":
 		v = report.Num(p.TTFT.Median) + dim.Render(fmt.Sprintf(" ms ttft, %.0f prompt tokens", p.PromptTokens.Median))
+	case "replay":
+		v = report.Num(p.TTFT.Median) + dim.Render(fmt.Sprintf(" ms ttft, %s ms total, %.0f prompt tokens", report.Num(p.Total.Median), p.PromptTokens.Median))
 	case "slots":
 		v = report.Num(p.TTFT.Median) + dim.Render(" ms ttft, cold "+report.Num(p.ColdTTFT.Median))
 	case "contention":
