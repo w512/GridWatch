@@ -236,3 +236,32 @@ func TestTools(t *testing.T) {
 		}
 	}
 }
+
+func TestVision(t *testing.T) {
+	for _, blind := range []bool{false, true} {
+		srv := httptest.NewServer((&fake.Server{NoVision: blind}).Handler())
+		c, _ := client.New(client.Options{BaseURL: srv.URL + "/v1"})
+		r := runner.New(runner.Options{Client: c, Repeat: 1, Tests: []suite.Test{suite.Vision([]int{0, 64, 128})}})
+		go func() {
+			for range r.Events() {
+			}
+		}()
+		run, err := r.Run(context.Background())
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		points := run.Tests[0].Points
+		if len(points) != 3 || len(points[0].Samples) != 1 {
+			t.Fatalf("blind=%v: %d points", blind, len(points))
+		}
+		for _, p := range points[1:] {
+			if blind && (p.Skipped != "server does not accept images" || p.Error != "") {
+				t.Errorf("%s: skipped %q error %q", p.Label, p.Skipped, p.Error)
+			}
+			if !blind && (len(p.Samples) != 1 || p.PromptTokens.Median-points[0].PromptTokens.Median < 200 || len(p.Flags()) != 0) {
+				t.Errorf("%s: %+v", p.Label, p.Samples)
+			}
+		}
+	}
+}

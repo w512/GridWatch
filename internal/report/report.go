@@ -225,6 +225,8 @@ func (r *Run) WriteText(w io.Writer) {
 		switch t.ID {
 		case "cache":
 			fmt.Fprintln(tw, "point\tprompt\tcached\tTTFT ms\tof turn 1\t")
+		case "vision":
+			fmt.Fprintln(tw, "image\tprompt\tpicture tokens\tTTFT ms\tover text ms\t")
 		case "tools":
 			fmt.Fprintln(tw, "system prompt\tprompt\tcached\tTTFT ms\tcall ready ms\tvalid calls\t")
 		case "spec":
@@ -244,6 +246,10 @@ func (r *Run) WriteText(w io.Writer) {
 			case "cache":
 				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
 					Num(p.TTFT.Median), t.ofFirst(p))
+			case "vision":
+				fmt.Fprintf(tw, "%s\t%.0f\t%s\t%s\t%s\t\n", p.Label, p.PromptTokens.Median,
+					Num(t.OverFirst(p, func(q *Point) float64 { return q.PromptTokens.Median })), Num(p.TTFT.Median),
+					Num(t.OverFirst(p, func(q *Point) float64 { return q.TTFT.Median })))
 			case "tools":
 				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t%d/%d\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
 					Num(p.TTFT.Median), Num(p.ToolCall.Median), p.ValidTools, len(p.Samples))
@@ -290,6 +296,14 @@ func (t *Test) timesFirst(p *Point) string {
 		return "–"
 	}
 	return fmt.Sprintf("%.2f", p.DecodeTPS.Median/first)
+}
+
+// OverFirst is how much more of something p has than the first point, or zero.
+func (t *Test) OverFirst(p *Point, get func(*Point) float64) float64 {
+	if len(t.Points) == 0 || get(t.Points[0]) <= 0 {
+		return 0
+	}
+	return max(0, get(p)-get(t.Points[0]))
 }
 
 // ModelName is the best name known for the measured model.

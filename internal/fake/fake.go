@@ -24,6 +24,7 @@ type Server struct {
 	NoTimings     bool
 	Cache         bool // reuse the common prefix with an earlier conversation
 	HideCached    bool // do so without saying how much
+	NoVision      bool // refuse images
 	BadToolArgs   bool // answer tool requests with broken JSON
 	DraftAccept   int  // percent of drafted tokens kept; 0: no drafts reported
 
@@ -78,7 +79,7 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Messages  []struct{ Content string }
+		Messages  []struct{ Content json.RawMessage }
 		MaxTokens int `json:"max_tokens"`
 		Tools     []json.RawMessage
 	}
@@ -88,14 +89,30 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	chars := 0
 	var conversation strings.Builder
+	images := 0
 	for _, m := range req.Messages {
-		chars += len(m.Content)
-		conversation.WriteString(m.Content)
+		var text string
+		if json.Unmarshal(m.Content, &text) != nil {
+			var parts []struct{ Type, Text string }
+			_ = json.Unmarshal(m.Content, &parts)
+			for _, p := range parts {
+				text += p.Text
+				if p.Type == "image_url" {
+					images++
+				}
+			}
+		}
+		chars += len(text)
+		conversation.WriteString(text)
+	}
+	if images > 0 && s.NoVision {
+		http.Error(w, `{"error":{"message":"image input is not supported"}}`, http.StatusInternalServerError)
+		return
 	}
 	for _, t := range req.Tools {
 		chars += len(t)
 	}
-	prompt := chars/4 + 8
+	prompt := chars/4 + 8 + 256*images
 	if s.Context > 0 && prompt > s.Context {
 		http.Error(w, `{"error":{"message":"request exceeds the available context size"}}`, http.StatusBadRequest)
 		return

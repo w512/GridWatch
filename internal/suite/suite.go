@@ -161,6 +161,11 @@ func Measure(res *client.Result, maxTokens int, expectFull bool) report.Sample {
 	return s
 }
 
+// unsupported ends a test: the server cannot do what this and later points ask.
+type unsupported string
+
+func (u unsupported) Error() string { return string(u) }
+
 // points drives the common loop: for every point, Repeat samples.
 func (e *Env) points(ctx context.Context, out *report.Test, values []int, label func(int) string,
 	fits func(int) bool, sample func(ctx context.Context, value, rep int, label string) (report.Sample, error)) {
@@ -183,8 +188,12 @@ func (e *Env) points(ctx context.Context, out *report.Test, values []int, label 
 			if ctx.Err() != nil {
 				break // skipped or interrupted: keep what we have
 			}
-			if client.IsContextOverflow(err) {
+			var no unsupported
+			if client.IsContextOverflow(err) || errors.As(err, &no) {
 				p.Skipped = "server refused the prompt as too long"
+				if no != "" {
+					p.Skipped = string(no)
+				}
 				// Larger points would be refused too.
 				for _, rest := range values[i+1:] {
 					out.Points = append(out.Points, &report.Point{Label: label(rest), Value: rest, Skipped: p.Skipped})

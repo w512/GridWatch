@@ -217,6 +217,8 @@ type Request struct {
 	User      string
 	MaxTokens int
 	Tools     []Tool
+	Images    []string // data URLs, shown to the model before User's text
+	Preamble  string   // text before the images
 }
 
 // Usage is the token accounting reported by the server.
@@ -291,12 +293,26 @@ type chunk struct {
 
 // Chat streams one completion.
 func (c *Client) Chat(ctx context.Context, r Request, progress Progress) (*Result, error) {
-	messages := []Message{}
+	messages := []any{}
 	if r.System != "" {
 		messages = append(messages, Message{Role: "system", Content: r.System})
 	}
-	messages = append(messages, r.History...)
-	messages = append(messages, Message{Role: "user", Content: r.User})
+	for _, m := range r.History {
+		messages = append(messages, m)
+	}
+	if len(r.Images) == 0 {
+		messages = append(messages, Message{Role: "user", Content: r.Preamble + r.User})
+	} else {
+		var parts []map[string]any
+		if r.Preamble != "" {
+			parts = append(parts, map[string]any{"type": "text", "text": r.Preamble})
+		}
+		for _, u := range r.Images {
+			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": u}})
+		}
+		parts = append(parts, map[string]any{"type": "text", "text": r.User})
+		messages = append(messages, map[string]any{"role": "user", "content": parts})
+	}
 	body := map[string]any{
 		"messages":       messages,
 		"max_tokens":     r.MaxTokens,

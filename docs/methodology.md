@@ -23,6 +23,8 @@ Every point is measured `-repeat` times (3 by default) and reported as the media
 
 **Tool calls** (`tools`). The request has a system prompt of about 10K tokens and 20 function definitions, and a task that needs a call. One repetition is two requests: **cold**, with a fresh system prompt, and **cached**, with the same system prompt and tools and another task. Reported: TTFT, the time until the last piece of the tool call arguments, and how many answers were valid. Valid means at least one call, and every call names an offered function with a JSON object holding all its required arguments. This checks the form of the call, not whether it was the right one. The cached request is judged for reuse as in the cache test.
 
+**Images** (`vision`). The same short question without a picture (the "text" point) and with a generated square PNG of 512, 1024 and 2048 pixels. Every picture differs, so none can come from a cache. Reported: prompt tokens and TTFT, and how much each adds over the text point. A picture that adds fewer than 32 tokens is marked as probably ignored. If the server refuses images, the picture points are skipped.
+
 **Flags.** A point is marked when something could distort it: part of the prompt came from cache, the answer was shorter than asked (after one retry), a parallel stream waited in the queue, or the server sent no usage and token counts are estimates.
 
 **Context window.** Points that do not fit the context reported by llama-server's `/props` (or `-ctx`) are skipped. Without that information they are tried, and skipped if the server refuses the prompt.

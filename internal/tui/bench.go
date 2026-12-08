@@ -200,6 +200,8 @@ func headline(test string, p *report.Point) string {
 		v = report.Num(p.DecodeTPS.Median) + dim.Render(" t/s, drafts accepted "+p.Accepted())
 	case "tools":
 		v = report.Num(p.TTFT.Median) + dim.Render(fmt.Sprintf(" ms ttft, call ready %s ms, valid %d/%d", report.Num(p.ToolCall.Median), p.ValidTools, len(p.Samples)))
+	case "vision":
+		v = report.Num(p.TTFT.Median) + dim.Render(fmt.Sprintf(" ms ttft, %.0f prompt tokens", p.PromptTokens.Median))
 	case "concurrency":
 		v = report.Num(p.AggregateTPS.Median) + dim.Render(" t/s total, "+report.Num(p.DecodeTPS.Median)+" each")
 	default:
