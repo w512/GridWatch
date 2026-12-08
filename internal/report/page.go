@@ -20,6 +20,8 @@ const MaxCompared = 8
 type page struct {
 	Title     string
 	Compare   bool
+	Models    bool   // the runs are models on one machine
+	Note      string // what such a comparison does not say
 	Runs      []runInfo
 	Notices   []string // why a comparison may mislead
 	Headlines []headline
@@ -65,14 +67,35 @@ type grid struct {
 	Rows    [][]cell
 }
 
+// oneMachine reports whether the runs are different models on one machine: the
+// same endpoint and the same card. Without a card's name that cannot be told, as
+// tunnels give several machines one address.
+func oneMachine(inputs []Input) bool {
+	if len(inputs) < 2 {
+		return false
+	}
+	first, models := inputs[0].Run, false
+	for _, in := range inputs {
+		r := in.Run
+		if r.GPU == nil || first.GPU == nil || r.GPU.Name == "" || r.GPU.Name != first.GPU.Name || r.Target.URL != first.Target.URL {
+			return false
+		}
+		models = models || r.ModelName() != first.ModelName()
+	}
+	return models
+}
+
 func labels(inputs []Input) []string {
 	out := make([]string, len(inputs))
 	seen := map[string]int{}
+	byModel := oneMachine(inputs)
 	for i, in := range inputs {
 		l := in.Label
 		if l == "" {
 			r := in.Run
 			switch {
+			case byModel:
+				l = r.ModelName()
 			case r.Target.Name != "" && r.Target.Name != "adhoc":
 				l = r.Target.Name
 			case r.GPU != nil && r.GPU.Name != "":
@@ -162,10 +185,14 @@ func common(inputs []Input, id string) string {
 	return label
 }
 
-// peers groups the runs whose figures may be ranked against each other: those of
-// one model, and for figures per watt also of one kind of power reading.
+// peers groups the runs whose figures may be ranked against each other: all of
+// them if they are models on one machine; otherwise those of one model, and for
+// figures per watt also of one kind of power reading.
 func peers(inputs []Input, perWatt bool) []string {
 	out := make([]string, len(inputs))
+	if oneMachine(inputs) {
+		return out
+	}
 	for i, in := range inputs {
 		out[i] = in.Run.ModelName()
 		if perWatt && in.Run.GPU != nil && strings.HasPrefix(in.Run.GPU.Name, "Apple") {
@@ -283,7 +310,9 @@ func notices(inputs []Input, names []string) []string {
 			out = append(out, what+" differ — "+strings.Join(parts, ", "))
 		}
 	}
-	differ("Models", (*Run).ModelName)
+	if !oneMachine(inputs) {
+		differ("Models", (*Run).ModelName)
+	}
 	differ("Context sizes", func(r *Run) string { return fmt.Sprint(r.Server.Context) })
 	differ("Repetitions", func(r *Run) string { return fmt.Sprint(r.Repeat) })
 	differ("GridWatch builds", func(r *Run) string { return r.Version })
@@ -461,6 +490,9 @@ func buildPage(inputs []Input) (page, error) {
 	if p.Compare {
 		p.Title = "GridWatch comparison: " + strings.Join(names, ", ")
 		p.Notices = notices(inputs, names)
+		if p.Models = oneMachine(inputs); p.Models {
+			p.Note = "One machine, different models: this compares speed, not the quality of the answers."
+		}
 	}
 	for j, in := range inputs {
 		p.Runs = append(p.Runs, runInfo{Label: names[j], Series: j + 1, Facts: facts(in.Run), Warnings: in.Run.Warnings})

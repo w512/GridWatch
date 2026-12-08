@@ -71,6 +71,7 @@ polyline.s5{stroke:var(--s5)}polyline.s6{stroke:var(--s6)}polyline.s7{stroke:var
 <main>
 <section>
 <h2>{{if .Compare}}Runs{{else}}Run{{end}}</h2>
+{{with .Note}}<p>{{.}}</p>{{end}}
 <div class="runs">
 {{range .Runs}}<div>
 {{if $.Compare}}<h3><span class="key s{{.Series}}"></span>{{.Label}}</h3>{{end}}
@@ -86,7 +87,7 @@ polyline.s5{stroke:var(--s5)}polyline.s6{stroke:var(--s6)}polyline.s7{stroke:var
 <tr><th></th>{{range $.Runs}}<th><span class="key s{{.Series}}"></span>{{.Label}}</th>{{end}}</tr>
 {{range .}}<tr><td>{{.Name}}</td>{{range .Cells}}<td{{if .Best}} class="best"{{end}}>{{.Text}}{{with .Ratio}}<small>{{.}}</small>{{end}}</td>{{end}}</tr>
 {{end}}</table>
-<p>● best among the runs of the same model; the small figure is the value divided by that best one. Runs of a model measured once are not ranked.</p>
+<p>{{if $.Models}}● best of the row; the small figure is the value divided by the best one.{{else}}● best among the runs of the same model; the small figure is the value divided by that best one. Runs of a model measured once are not ranked.{{end}}</p>
 {{else}}<div class="tiles">{{range .}}<div class="tile"><span>{{.Name}}</span><strong>{{(index .Cells 0).Text}}</strong></div>{{end}}</div>{{end}}
 </section>{{end}}
 {{range .Sections}}<section>

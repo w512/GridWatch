@@ -54,7 +54,7 @@ How each number is computed: [docs/methodology.md](docs/methodology.md).
 
 `bench` saves `run-….json` and, next to it, the same run as `.html` and `.md`. The HTML is a single file with charts and tables that loads nothing and runs no scripts, so it can be mailed as it is. It shows the endpoint's address and your target's notes; look at it before sending it on.
 
-`compare` ranks figures only between runs of the same model, and says what else differs.
+`compare` ranks figures between runs of the same model, or between all runs when they are different models on one machine, and says what else differs.
 
 ## GPU power and temperature
 

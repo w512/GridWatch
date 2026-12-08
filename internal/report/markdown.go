@@ -58,6 +58,9 @@ func WriteMarkdown(w io.Writer, inputs []Input) error {
 		list(items)
 		list(r.Warnings)
 	}
+	if p.Note != "" {
+		fmt.Fprintf(&b, "%s\n\n", p.Note)
+	}
 	list(p.Notices)
 
 	if len(p.Headlines) > 0 {

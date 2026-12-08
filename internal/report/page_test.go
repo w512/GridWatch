@@ -113,6 +113,28 @@ func TestComparison(t *testing.T) {
 	}
 }
 
+func TestModelsOnOneMachine(t *testing.T) {
+	in := []Input{{Run: sampleRun("box", "model-a", 1)}, {Run: sampleRun("box", "model-b", 2)}}
+	p, err := buildPage(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Models || p.Note == "" || len(p.Notices) != 0 {
+		t.Errorf("models %v, notices %q", p.Models, p.Notices)
+	}
+	if p.Runs[0].Label != "model-a" || p.Runs[1].Label != "model-b" {
+		t.Errorf("labels %q, %q", p.Runs[0].Label, p.Runs[1].Label)
+	}
+	if c := p.Headlines[0].Cells; !c[1].Best || c[0].Ratio != "0.50×" {
+		t.Errorf("not ranked: %+v", c)
+	}
+	// One address is not one machine without the same card.
+	in[1].Run.GPU = nil
+	if oneMachine(in) {
+		t.Error("a run without a card taken for the same machine")
+	}
+}
+
 func TestHostileStrings(t *testing.T) {
 	r := sampleRun("alpha", `<script>alert(1)</script>|x`, 1)
 	r.Tests[0].Points[0].Label = `"><img src=x>`

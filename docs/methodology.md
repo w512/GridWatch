@@ -45,7 +45,7 @@ Per request, from the readings between sending it and its end: mean power, highe
 
 Between tests, if the card is more than 10 °C warmer than at the start of the run, GridWatch waits until it has cooled, at most two minutes.
 
-**Comparisons.** Runs are matched test by test and point by point. A best value is marked only between runs of the same model; t/s per W also only between runs with the same kind of power reading (Apple silicon apart from discrete cards). Differences in model, context, repetitions, build and list of tests are listed at the top. "Main figures" take the largest setting that every run with that test measured.
+**Comparisons.** Runs are matched test by test and point by point. A best value is marked only between runs of the same model; t/s per W also only between runs with the same kind of power reading (Apple silicon apart from discrete cards). The exception is different models on one machine (the same endpoint and the same card): all of them are ranked together and named by model. That compares speed only; the quality of answers is not measured. Differences in model, context, repetitions, build and list of tests are listed at the top. "Main figures" take the largest setting that every run with that test measured.
 
 **Flags.** A point is marked when something could distort it: part of the prompt came from cache, the answer was shorter than asked (after one retry), a parallel stream waited in the queue, or the server sent no usage and token counts are estimates.
 
