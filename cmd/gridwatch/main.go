@@ -173,7 +173,7 @@ func bench(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
 	var tf targetFlags
 	tf.register(fs)
-	preset := fs.String("suite", "quick", "quick, standard or a list: prefill,decode,cache,concurrency")
+	preset := fs.String("suite", "quick", "quick, standard or a list: prefill,decode,spec,cache,concurrency")
 	repeat := fs.Int("repeat", 3, "measured repetitions of every point")
 	ctxTokens := fs.Int("ctx", 0, "context tokens per request, if the server does not report it")
 	out := fs.String("out", "runs", "directory for the JSON report")
@@ -238,8 +238,12 @@ func headlessRun(ctx context.Context, run *runner.Runner) (*report.Run, error) {
 				fmt.Println("==", e.Test)
 			case suite.SampleDone:
 				s := e.Sample
-				fmt.Printf("  %-6s %d/%d  prompt %d  cached %d  ttft %s ms  prefill %s  decode %s  total %s t/s\n", e.Point, e.Rep, e.Reps,
+				fmt.Printf("  %-6s %d/%d  prompt %d  cached %d  ttft %s ms  prefill %s  decode %s  total %s t/s", e.Point, e.Rep, e.Reps,
 					s.PromptTokens, s.CachedTokens, report.Num(s.TTFTms), report.Num(s.PrefillTPS), report.Num(s.DecodeTPS), report.Num(s.AggregateTPS))
+				if s.DraftN > 0 {
+					fmt.Printf("  drafts %d/%d", s.DraftAccepted, s.DraftN)
+				}
+				fmt.Println()
 			case suite.Message:
 				fmt.Println("  " + e.Text)
 			}

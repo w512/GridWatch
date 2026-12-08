@@ -24,6 +24,7 @@ type Server struct {
 	NoTimings     bool
 	Cache         bool // reuse the common prefix with an earlier conversation
 	HideCached    bool // do so without saying how much
+	DraftAccept   int  // percent of drafted tokens kept; 0: no drafts reported
 
 	sem chan struct{}
 
@@ -148,7 +149,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			"prompt_tokens_details": map[string]any{"cached_tokens": said}}
 	}
 	if !s.NoTimings {
-		last["timings"] = map[string]any{"cache_n": said, "prompt_n": prompt - said, "prompt_per_second": s.PrefillTPS, "predicted_n": req.MaxTokens, "predicted_per_second": s.DecodeTPS}
+		timings := map[string]any{"cache_n": said, "prompt_n": prompt - said, "prompt_per_second": s.PrefillTPS, "predicted_n": req.MaxTokens, "predicted_per_second": s.DecodeTPS}
+		if s.DraftAccept > 0 {
+			timings["draft_n"], timings["draft_n_accepted"] = req.MaxTokens, req.MaxTokens*s.DraftAccept/100
+		}
+		last["timings"] = timings
 	}
 	send(last)
 	fmt.Fprint(w, "data: [DONE]\n\n")

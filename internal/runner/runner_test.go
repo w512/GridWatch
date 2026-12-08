@@ -175,3 +175,31 @@ func TestCacheNeedsContext(t *testing.T) {
 		}
 	}
 }
+
+func TestSpec(t *testing.T) {
+	srv := httptest.NewServer((&fake.Server{DraftAccept: 25}).Handler())
+	defer srv.Close()
+	c, _ := client.New(client.Options{BaseURL: srv.URL + "/v1"})
+	r := runner.New(runner.Options{Client: c, Repeat: 2, Tests: []suite.Test{suite.Spec()}})
+	go func() {
+		for range r.Events() {
+		}
+	}()
+	run, err := r.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	points := run.Tests[0].Points
+	if len(points) != 4 {
+		t.Fatalf("%d points", len(points))
+	}
+	for _, p := range points {
+		if len(p.Samples) != 2 || p.Accepted() != "25%" {
+			t.Errorf("%s: %d samples, accepted %s, %s%s", p.Label, len(p.Samples), p.Accepted(), p.Skipped, p.Error)
+		}
+	}
+	// The fake server does not print the file back.
+	if f := strings.Join(points[3].Flags(), "; "); !strings.Contains(f, "not the file with the edit") {
+		t.Errorf("edit flags %q", f)
+	}
+}

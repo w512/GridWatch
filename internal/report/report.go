@@ -79,6 +79,9 @@ type Point struct {
 	PromptTokens  stats.Summary `json:"prompt_tokens"`
 	// Median over all samples: zero cached tokens is a result, not a gap.
 	CachedTokens float64 `json:"cached_tokens_median"`
+	// Speculative decoding, summed over the samples.
+	DraftN        int `json:"draft_n,omitempty"`
+	DraftAccepted int `json:"draft_accepted,omitempty"`
 }
 
 // Sample is one repetition. Zero means "not measured".
@@ -128,6 +131,20 @@ func (p *Point) Summarise() {
 	}
 	slices.Sort(cached)
 	p.CachedTokens = stats.Quantile(cached, 0.5)
+	p.DraftN, p.DraftAccepted = 0, 0
+	for _, s := range p.Samples {
+		p.DraftN += s.DraftN
+		p.DraftAccepted += s.DraftAccepted
+	}
+}
+
+// Accepted is the share of drafted tokens that were kept, or "–" when the
+// server reported no drafts.
+func (p *Point) Accepted() string {
+	if p.DraftN == 0 {
+		return "–"
+	}
+	return fmt.Sprintf("%.0f%%", 100*float64(p.DraftAccepted)/float64(p.DraftN))
 }
 
 // Flags lists the distinct flags of the point's samples.
@@ -195,10 +212,12 @@ func (r *Run) WriteText(w io.Writer) {
 	for _, t := range r.Tests {
 		fmt.Fprintf(w, "\n%s\n", t.Title)
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-		cache := t.ID == "cache"
-		if cache {
+		switch t.ID {
+		case "cache":
 			fmt.Fprintln(tw, "point\tprompt\tcached\tTTFT ms\tof turn 1\t")
-		} else {
+		case "spec":
+			fmt.Fprintln(tw, "output\tdecode t/s\tsrv decode\tdrafted\taccepted\t× prose\t")
+		default:
 			fmt.Fprintln(tw, "point\tTTFT ms\tprefill t/s\tdecode t/s\tsrv prefill\tsrv decode\ttotal t/s\t")
 		}
 		var notes []string
@@ -209,10 +228,14 @@ func (r *Run) WriteText(w io.Writer) {
 			if len(p.Samples) == 0 {
 				continue
 			}
-			if cache {
+			switch t.ID {
+			case "cache":
 				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
 					Num(p.TTFT.Median), t.ofFirst(p))
-			} else {
+			case "spec":
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t\n", p.Label, Num(p.DecodeTPS.Median), Num(p.ServerDecode.Median),
+					p.DraftN, p.Accepted(), t.timesFirst(p))
+			default:
 				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n", p.Label, Num(p.TTFT.Median), Num(p.PrefillTPS.Median),
 					Num(p.DecodeTPS.Median), Num(p.ServerPrefill.Median), Num(p.ServerDecode.Median), Num(p.AggregateTPS.Median))
 			}
@@ -243,6 +266,15 @@ func (t *Test) ofFirst(p *Point) string {
 		return "–"
 	}
 	return fmt.Sprintf("%.0f%%", 100*p.TTFT.Median/first)
+}
+
+// timesFirst is p's decode rate relative to the first point's.
+func (t *Test) timesFirst(p *Point) string {
+	first := t.Points[0].DecodeTPS.Median
+	if first <= 0 || p.DecodeTPS.Median <= 0 {
+		return "–"
+	}
+	return fmt.Sprintf("%.2f", p.DecodeTPS.Median/first)
 }
 
 // ModelName is the best name known for the measured model.

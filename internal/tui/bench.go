@@ -196,6 +196,8 @@ func headline(test string, p *report.Point) string {
 		v = report.Num(p.PrefillTPS.Median) + dim.Render(" t/s, ttft "+report.Num(p.TTFT.Median)+" ms")
 	case "cache":
 		v = report.Num(p.TTFT.Median) + dim.Render(fmt.Sprintf(" ms ttft, %.0f of %.0f tokens cached", p.CachedTokens, p.PromptTokens.Median))
+	case "spec":
+		v = report.Num(p.DecodeTPS.Median) + dim.Render(" t/s, drafts accepted "+p.Accepted())
 	case "concurrency":
 		v = report.Num(p.AggregateTPS.Median) + dim.Render(" t/s total, "+report.Num(p.DecodeTPS.Median)+" each")
 	default:
