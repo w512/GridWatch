@@ -344,3 +344,70 @@ func TestSpecReasoning(t *testing.T) {
 		}
 	}
 }
+
+func TestResume(t *testing.T) {
+	srv := httptest.NewServer((&fake.Server{}).Handler())
+	defer srv.Close()
+	c, _ := client.New(client.Options{BaseURL: srv.URL + "/v1"})
+	out := filepath.Join(t.TempDir(), "run.json")
+	tests := []suite.Test{suite.Prefill([]int{500}), suite.Decode([]int{0}), suite.Concurrency([]int{1})}
+	start := func(prior *report.Run, stopAt string) (*report.Run, []string, error) {
+		r := runner.New(runner.Options{Client: c, Repeat: 1, Out: out, Tests: tests, Resume: prior})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var ran []string
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			for e := range r.Events() {
+				if e.Kind == suite.TestStarted {
+					ran = append(ran, e.Test)
+				}
+				if e.Kind == suite.SampleDone && e.Test == stopAt {
+					cancel()
+				}
+			}
+		}()
+		run, err := r.Run(ctx)
+		<-finished
+		return run, ran, err
+	}
+
+	if _, _, err := start(nil, "decode"); err == nil {
+		t.Fatal("the first run must be interrupted")
+	}
+	prior, err := report.Load(out)
+	if err != nil || prior.Unfinished(len(tests)) != 2 || !prior.Tests[0].Done || prior.Tests[1].Done {
+		t.Fatalf("interrupted run: %v %+v", err, prior)
+	}
+	run, ran, err := start(prior, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(ran, ",") != "decode,concurrency" {
+		t.Errorf("resumed run measured %v", ran)
+	}
+	saved, err := report.Load(out)
+	if err != nil || saved.Unfinished(len(tests)) != 0 || len(saved.Tests) != 3 || len(saved.Resumed) != 1 ||
+		!saved.Started.Equal(prior.Started) || run.Tests[0].Points[0].TTFT != prior.Tests[0].Points[0].TTFT {
+		t.Fatalf("resumed report: %v %+v", err, saved)
+	}
+	if got := strings.Join(saved.Warnings, ";"); !strings.Contains(got, "resumed") || strings.Contains(got, "interrupted") {
+		t.Errorf("warnings %q", got)
+	}
+
+	// Another model or another suite: refuse and leave the file alone.
+	before, _ := os.ReadFile(out)
+	other := *saved
+	other.Server.ServedModel = "something-else"
+	if run, _, err := start(&other, ""); err == nil || run != nil {
+		t.Errorf("another model: %v", err)
+	}
+	tests = tests[1:]
+	if run, _, err := start(saved, ""); err == nil || run != nil {
+		t.Errorf("another suite: %v", err)
+	}
+	if after, _ := os.ReadFile(out); string(after) != string(before) {
+		t.Error("a refused resume changed the file")
+	}
+}

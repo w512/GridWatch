@@ -35,6 +35,8 @@ Without reasoning, answer t/s equals decode t/s. After reasoning it is (answer t
 
 **Sustained load** (`thermal`, only in `full`). Ten minutes of back-to-back requests of 512 tokens. A request belongs to the minute in which it started. Reported per minute: decode t/s and its ratio to the first minute. Temperature and clocks are not recorded yet.
 
+**Resumed runs.** `-resume` keeps the tests that ran to their end, including those skipped on purpose, and measures the others again from their first point, with the saved prompt calibration. It refuses a different URL, model, request class or context size. The report keeps when it was resumed and warns that its tests were measured at different times.
+
 **Flags.** A point is marked when something could distort it: part of the prompt came from cache, the answer was shorter than asked (after one retry), a parallel stream waited in the queue, or the server sent no usage and token counts are estimates.
 
 **Context window.** Points that do not fit the context reported by llama-server's `/props` (or `-ctx`) are skipped. Without that information they are tried, and skipped if the server refuses the prompt.

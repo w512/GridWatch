@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"time"
 
@@ -29,6 +30,9 @@ type Options struct {
 	Pause   time.Duration
 	Timeout time.Duration
 	Out     string // JSON path, rewritten as results arrive; empty: do not save
+	// Resume is an unfinished run of the same suite: its finished tests are
+	// kept, the others are measured.
+	Resume *report.Run
 }
 
 // Runner executes one run.
@@ -104,13 +108,29 @@ func (r *Runner) say(format string, a ...any) {
 }
 
 // Run executes the suite. The returned report is usable even with an error: it
-// holds everything measured before the run stopped.
+// holds everything measured before the run stopped. It is nil if a run could not
+// be resumed; the saved file is then untouched.
 func (r *Runner) Run(ctx context.Context) (*report.Run, error) {
 	defer close(r.events)
 	o := r.opts
 	run := &report.Run{
 		Schema: report.Schema, Version: o.Version, Started: time.Now().UTC().Truncate(time.Second),
 		Target: o.Target, Suite: o.Suite, Repeat: o.Repeat,
+	}
+	prior := o.Resume
+	if prior != nil {
+		if err := sameSuite(prior, o.Tests); err != nil {
+			return nil, err
+		}
+		run.Started = prior.Started
+		run.Resumed = append(slices.Clone(prior.Resumed), time.Now().UTC().Truncate(time.Second))
+		run.Tests = slices.Clone(prior.Tests)
+		if prior.Version != o.Version {
+			run.Warnings = append(run.Warnings, fmt.Sprintf("parts were measured by different builds: %s and %s", prior.Version, o.Version))
+		}
+		for _, at := range run.Resumed {
+			run.Warnings = append(run.Warnings, "run resumed on "+at.Format("2006-01-02 15:04 UTC")+": tests were measured at different times")
+		}
 	}
 	save := func() {
 		if o.Out == "" || !r.saveOK {
@@ -139,7 +159,22 @@ func (r *Runner) Run(ctx context.Context) (*report.Run, error) {
 	r.say("calibrating prompt length")
 	calibration, served, err := calibrate(ctx, o.Client, o.Timeout)
 	if err != nil {
+		if prior != nil {
+			run = nil
+		}
 		return run, fmt.Errorf("server did not answer the first request: %w", err)
+	}
+	if prior != nil {
+		if prior.Server.ServedModel != served {
+			return nil, fmt.Errorf("the server now serves %q, the saved run measured %q", served, prior.Server.ServedModel)
+		}
+		if was, now := prior.Server.Props, run.Server.Props; was != nil && now != nil && was.ContextPerSlot != now.ContextPerSlot {
+			return nil, fmt.Errorf("the server's context is now %d tokens, in the saved run it was %d", now.ContextPerSlot, was.ContextPerSlot)
+		}
+		// The same calibration gives the same prompts as before.
+		if prior.Calibration.Measured {
+			calibration = prior.Calibration
+		}
 	}
 	run.Calibration, run.Server.ServedModel = calibration, served
 	if !calibration.Measured {
@@ -151,20 +186,29 @@ func (r *Runner) Run(ctx context.Context) (*report.Run, error) {
 		Repeat: o.Repeat, Pause: o.Pause, Timeout: o.Timeout,
 		Emit: r.emit, Wait: r.wait, Changed: save,
 	}
-	for _, t := range o.Tests {
+	for i, t := range o.Tests {
 		if ctx.Err() != nil {
 			break
+		}
+		if i < len(run.Tests) && run.Tests[i].Done {
+			continue
 		}
 		testCtx, skip := context.WithCancel(ctx)
 		r.mu.Lock()
 		r.skip = skip
 		r.mu.Unlock()
 		out := &report.Test{ID: t.ID, Title: t.Title}
-		run.Tests = append(run.Tests, out)
+		if i < len(run.Tests) {
+			run.Tests[i] = out
+		} else {
+			run.Tests = append(run.Tests, out)
+		}
 		t.Run(testCtx, env, out)
 		if testCtx.Err() != nil && ctx.Err() == nil {
 			out.Note = "skipped by the user"
 		}
+		failed := slices.ContainsFunc(out.Points, func(p *report.Point) bool { return p.Error != "" })
+		out.Done = ctx.Err() == nil && !failed
 		skip()
 		save()
 	}
@@ -177,6 +221,19 @@ func (r *Runner) Run(ctx context.Context) (*report.Run, error) {
 		return run, errors.New("the report could not be saved")
 	}
 	return run, ctx.Err()
+}
+
+// sameSuite checks that the saved tests are the first ones of the suite.
+func sameSuite(prior *report.Run, tests []suite.Test) error {
+	if len(prior.Tests) > len(tests) {
+		return errors.New("the saved run has more tests than the suite")
+	}
+	for i, t := range prior.Tests {
+		if t.ID != tests[i].ID {
+			return fmt.Errorf("the saved run has test %q where the suite has %q", t.ID, tests[i].ID)
+		}
+	}
+	return nil
 }
 
 func calibrate(ctx context.Context, c *client.Client, timeout time.Duration) (prompt.Calibration, string, error) {

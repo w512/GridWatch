@@ -20,4 +20,9 @@ func TestVisible(t *testing.T) {
 			t.Errorf("room %d: %v, want %v", room, got, want)
 		}
 	}
+	// A resumed run measures a test while later ones are already finished.
+	tests[0].started = true
+	if got := visible(tests, 7); !slices.Equal(got, []int{3, 0, 0, 0}) {
+		t.Errorf("running test must be listed: %v", got)
+	}
 }

@@ -30,6 +30,7 @@ const usage = `gridwatch measures local LLM servers through their OpenAI-compati
 
 Usage:
   gridwatch bench   [-target NAME | -url URL] [-suite quick|standard|full|LIST] [-headless]
+  gridwatch bench   -resume RUN.json            measure what an unfinished run lacks
   gridwatch probe   [-target NAME | -url URL]   one short request: what the server offers
   gridwatch report  RUN.json                    print a saved run
   gridwatch pin     https://host:port           certificate fingerprint for tls_pin
@@ -164,7 +165,7 @@ func (f *targetFlags) resolve() (*resolved, error) {
 		tls = "NOT VERIFIED"
 	}
 	return &resolved{client: c, context: t.Context,
-		target: report.Target{Name: name, URL: c.SafeURL(), Model: t.Model, TLS: tls, Notes: t.Notes}}, nil
+		target: report.Target{Name: name, URL: c.SafeURL(), Model: t.Model, Class: f.class, TLS: tls, Notes: t.Notes}}, nil
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -180,6 +181,7 @@ func bench(ctx context.Context, args []string) error {
 	headless := fs.Bool("headless", false, "plain log instead of the terminal UI")
 	pause := fs.Duration("pause", time.Second, "pause between requests")
 	timeout := fs.Duration("timeout", 20*time.Minute, "limit for one request")
+	resume := fs.String("resume", "", "continue an unfinished run: its JSON report, which is updated in place")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -192,19 +194,59 @@ func bench(ctx context.Context, args []string) error {
 	if *repeat < 1 {
 		return errors.New("-repeat must be at least 1")
 	}
+	var prior *report.Run
+	if *resume != "" {
+		var err error
+		if prior, err = report.Load(*resume); err != nil {
+			return err
+		}
+		given := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+		for _, name := range []string{"suite", "repeat", "ctx", "out"} {
+			if given[name] {
+				return fmt.Errorf("-%s comes from the saved run, do not give it with -resume", name)
+			}
+		}
+		*preset, *repeat = prior.Suite, prior.Repeat
+		if tf.target == "" && tf.url == "" {
+			if prior.Target.Name == "adhoc" {
+				tf.url = prior.Target.URL
+			} else {
+				tf.target = prior.Target.Name
+			}
+		}
+		if tf.class == "" {
+			tf.class = prior.Target.Class
+		}
+	}
 	tests, err := suite.Select(*preset)
 	if err != nil {
 		return err
+	}
+	if prior != nil && prior.Unfinished(len(tests)) == 0 {
+		return fmt.Errorf("%s: every test is finished, nothing to resume", *resume)
 	}
 	r, err := tf.resolve()
 	if err != nil {
 		return err
 	}
+	if prior != nil {
+		was, now := prior.Target, r.target
+		if was.URL != now.URL || was.Model != now.Model || was.Class != now.Class {
+			return fmt.Errorf("the saved run measured %s (model %q, class %q), not %s (model %q, class %q)",
+				was.URL, was.Model, was.Class, now.URL, now.Model, now.Class)
+		}
+		r.context = prior.Server.Context
+	}
 	if *ctxTokens > 0 {
 		r.context = *ctxTokens
 	}
 	path := filepath.Join(*out, fmt.Sprintf("run-%s-%s.json", unsafeName.ReplaceAllString(r.target.Name, "_"), time.Now().Format("20060102-150405")))
+	if prior != nil {
+		path = *resume
+	}
 	opts := runner.Options{
+		Resume: prior,
 		Client: r.client, Target: r.target, Version: version, Suite: *preset, Tests: tests,
 		Repeat: *repeat, Context: r.context, Pause: *pause, Timeout: *timeout, Out: path,
 	}
@@ -219,6 +261,9 @@ func bench(ctx context.Context, args []string) error {
 		fmt.Println()
 		result.WriteText(os.Stdout)
 		fmt.Println("\nsaved", path)
+		if result.Unfinished(len(tests)) > 0 {
+			fmt.Printf("continue with: gridwatch bench -resume %s\n", path)
+		}
 	}
 	return err
 }

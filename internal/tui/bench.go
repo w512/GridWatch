@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,8 +63,14 @@ type model struct {
 func newModel(run *runner.Runner, cancel context.CancelFunc, o runner.Options) *model {
 	m := &model{run: run, cancel: cancel, repeat: o.Repeat, start: time.Now(), width: 100,
 		title: fmt.Sprintf("%s · %s · suite %s ×%d", o.Target.Name, o.Target.URL, o.Suite, o.Repeat)}
-	for _, t := range o.Tests {
-		m.tests = append(m.tests, &testState{t: t})
+	for i, t := range o.Tests {
+		state := &testState{t: t}
+		m.tests = append(m.tests, state)
+		// Tests finished before a resume are shown and not counted in the ETA.
+		if p := o.Resume; p != nil && i < len(p.Tests) && p.Tests[i].Done {
+			state.started, state.done, state.points = true, true, p.Tests[i].Points
+			continue
+		}
 		for _, v := range t.Points {
 			m.weightTotal += t.Weight(v) * float64(t.Reps(o.Repeat))
 		}
@@ -221,26 +228,32 @@ func headline(test string, p *report.Point) string {
 }
 
 // visible says how many of each test's latest points to list in room lines. The
-// running or last finished test comes first, then older ones as long as they fit
-// whole.
+// running test comes first (otherwise the last one with results), then others,
+// latest first, as long as they fit whole.
 func visible(tests []*testState, room int) []int {
 	out := make([]int, len(tests))
 	room -= len(tests) // a title each
-	latest := true
+	first := slices.IndexFunc(tests, func(t *testState) bool { return t.started && !t.done && len(t.points) > 0 })
+	for i := len(tests) - 1; first < 0 && i >= 0; i-- {
+		if len(tests[i].points) > 0 {
+			first = i
+		}
+	}
+	if first < 0 {
+		return out
+	}
+	out[first] = max(0, min(len(tests[first].points), room))
+	room -= out[first]
 	for i := len(tests) - 1; i >= 0; i-- {
 		n := len(tests[i].points)
-		if n == 0 {
+		if i == first || n == 0 {
 			continue
 		}
-		if latest {
-			out[i] = max(0, min(n, room))
-		} else if n <= room {
-			out[i] = n
-		} else {
+		if n > room {
 			break
 		}
-		latest = false
-		room -= out[i]
+		out[i] = n
+		room -= n
 	}
 	return out
 }

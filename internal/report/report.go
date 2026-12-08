@@ -27,6 +27,8 @@ type Run struct {
 	Version  string    `json:"gridwatch_version"`
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished,omitzero"`
+	// Resumed lists when an unfinished run was continued.
+	Resumed []time.Time `json:"resumed,omitempty"`
 
 	Target      Target             `json:"target"`
 	Server      Server             `json:"server"`
@@ -42,6 +44,7 @@ type Target struct {
 	Name  string `json:"name"`
 	URL   string `json:"url"`
 	Model string `json:"requested_model,omitempty"`
+	Class string `json:"gridcore_class,omitempty"`
 	TLS   string `json:"tls"`
 	Notes string `json:"notes,omitempty"`
 }
@@ -60,6 +63,9 @@ type Test struct {
 	Title  string   `json:"title"`
 	Points []*Point `json:"points"`
 	Note   string   `json:"note,omitempty"`
+	// Done: ran to its end (or was skipped on purpose). A resumed run measures
+	// the others again.
+	Done bool `json:"done,omitempty"`
 }
 
 // Point is one setting of a test, for example a prompt length.
@@ -161,6 +167,16 @@ func (p *Point) Accepted() string {
 		return "–"
 	}
 	return fmt.Sprintf("%.0f%%", 100*float64(p.DraftAccepted)/float64(p.DraftN))
+}
+
+// Unfinished is how many of total tests a resumed run would still measure.
+func (r *Run) Unfinished(total int) int {
+	for _, t := range r.Tests {
+		if t.Done {
+			total--
+		}
+	}
+	return max(0, total)
 }
 
 // Flags lists the distinct flags of the point's samples.
