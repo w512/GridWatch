@@ -5,12 +5,9 @@ package report
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/w512/gridwatch/internal/client"
@@ -273,153 +270,12 @@ func Load(path string) (*Run, error) {
 	return r, nil
 }
 
-// Num formats a measurement, or "–" when there is none.
-func Num(v float64) string {
-	switch {
-	case v <= 0:
-		return "–"
-	case v < 100:
-		return fmt.Sprintf("%.1f", v)
-	default:
-		return fmt.Sprintf("%.0f", v)
-	}
-}
-
-// WriteText prints the run as plain tables: medians, client side unless marked.
-func (r *Run) WriteText(w io.Writer) {
-	fmt.Fprintf(w, "%s  %s  model %s  suite %s ×%d\n", r.Target.Name, r.Target.URL, r.ModelName(), r.Suite, r.Repeat)
-	if g := r.GPU; g != nil {
-		fmt.Fprintf(w, "GPU  %s  (%s)\n", g.Name, g.Source)
-	}
-	for _, t := range r.Tests {
-		fmt.Fprintf(w, "\n%s\n", t.Title)
-		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-		switch t.ID {
-		case "cache":
-			fmt.Fprintln(tw, "point\tprompt\tcached\tTTFT ms\tof turn 1\t")
-		case "replay":
-			fmt.Fprintln(tw, "step\tprompt\tcached\tTTFT ms\tgenerated\ttotal ms\t")
-		case "slots":
-			fmt.Fprintln(tw, "other dialogues\tprompt\tcached\tTTFT ms\tof cold\t")
-		case "contention":
-			fmt.Fprintln(tw, "background\tTTFT ms\t× alone\tdecode t/s\t× alone\t")
-		case "thermal":
-			fmt.Fprintln(tw, "period\tdecode t/s\tsrv decode\t× first\t")
-		case "vision":
-			fmt.Fprintln(tw, "image\tprompt\tpicture tokens\tTTFT ms\tover text ms\t")
-		case "tools":
-			fmt.Fprintln(tw, "system prompt\tprompt\tcached\tTTFT ms\tcall ready ms\tvalid calls\t")
-		case "spec":
-			fmt.Fprintln(tw, "output\tanswer t/s\tall t/s\tsrv all\tdrafted\taccepted\t× prose\t")
-		default:
-			fmt.Fprintln(tw, "point\tTTFT ms\tprefill t/s\tdecode t/s\tsrv prefill\tsrv decode\ttotal t/s\t")
-		}
-		var notes []string
-		for _, p := range t.Points {
-			if p.Skipped != "" || p.Error != "" {
-				notes = append(notes, fmt.Sprintf("  %s: %s%s", p.Label, p.Skipped, p.Error))
-			}
-			if len(p.Samples) == 0 {
-				continue
-			}
-			switch t.ID {
-			case "cache":
-				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
-					Num(p.TTFT.Median), t.ofFirst(p))
-			case "replay":
-				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%.0f\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
-					Num(p.TTFT.Median), p.Generated.Median, Num(p.Total.Median))
-			case "slots":
-				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
-					Num(p.TTFT.Median), percent(p.TTFT.Median, p.ColdTTFT.Median))
-			case "contention":
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t\n", p.Label, Num(p.TTFT.Median), t.timesFirstTTFT(p),
-					Num(p.DecodeTPS.Median), t.timesFirst(p))
-			case "thermal":
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t\n", p.Label, Num(p.DecodeTPS.Median), Num(p.ServerDecode.Median), t.timesFirst(p))
-			case "vision":
-				fmt.Fprintf(tw, "%s\t%.0f\t%s\t%s\t%s\t\n", p.Label, p.PromptTokens.Median,
-					Num(t.OverFirst(p, func(q *Point) float64 { return q.PromptTokens.Median })), Num(p.TTFT.Median),
-					Num(t.OverFirst(p, func(q *Point) float64 { return q.TTFT.Median })))
-			case "tools":
-				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t%d/%d\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
-					Num(p.TTFT.Median), Num(p.ToolCall.Median), p.ValidTools, len(p.Samples))
-			case "spec":
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t\n", p.Label, Num(p.AnswerTPS.Median), Num(p.DecodeTPS.Median),
-					Num(p.ServerDecode.Median), p.DraftN, p.Accepted(), t.answerTimesFirst(p))
-			default:
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n", p.Label, Num(p.TTFT.Median), Num(p.PrefillTPS.Median),
-					Num(p.DecodeTPS.Median), Num(p.ServerPrefill.Median), Num(p.ServerDecode.Median), Num(p.AggregateTPS.Median))
-			}
-			if f := p.Flags(); len(f) > 0 {
-				notes = append(notes, fmt.Sprintf("  %s: %s", p.Label, strings.Join(f, "; ")))
-			}
-		}
-		tw.Flush()
-		if total := t.SessionMs(); t.ID == "replay" && total > 0 {
-			notes = append(notes, fmt.Sprintf("  whole session: %.1f s of requests", total/1000))
-		}
-		if t.Note != "" {
-			notes = append(notes, "  "+t.Note)
-		}
-		for _, n := range notes {
-			fmt.Fprintln(w, n)
-		}
-		t.writeGPU(w)
-	}
-	if len(r.Warnings) > 0 {
-		fmt.Fprintln(w, "\nWarnings:")
-		for _, s := range r.Warnings {
-			fmt.Fprintln(w, "  "+s)
-		}
-	}
-}
-
-func percent(v, of float64) string {
-	if v <= 0 || of <= 0 {
-		return "–"
-	}
-	return fmt.Sprintf("%.0f%%", 100*v/of)
-}
-
-// timesFirstTTFT is p's time to first token relative to the first point's.
-func (t *Test) timesFirstTTFT(p *Point) string {
-	first := t.Points[0].TTFT.Median
-	if first <= 0 || p.TTFT.Median <= 0 {
-		return "–"
-	}
-	return fmt.Sprintf("%.2f", p.TTFT.Median/first)
-}
-
-// ofFirst is p's time to first token as a share of the first point's.
-func (t *Test) ofFirst(p *Point) string {
-	return percent(p.TTFT.Median, t.Points[0].TTFT.Median)
-}
-
-// timesFirst is p's decode rate relative to the first point's.
-func (t *Test) timesFirst(p *Point) string {
-	first := t.Points[0].DecodeTPS.Median
-	if first <= 0 || p.DecodeTPS.Median <= 0 {
-		return "–"
-	}
-	return fmt.Sprintf("%.2f", p.DecodeTPS.Median/first)
-}
-
 // OverFirst is how much more of something p has than the first point, or zero.
 func (t *Test) OverFirst(p *Point, get func(*Point) float64) float64 {
 	if len(t.Points) == 0 || get(t.Points[0]) <= 0 {
 		return 0
 	}
 	return max(0, get(p)-get(t.Points[0]))
-}
-
-// answerTimesFirst is p's answer speed relative to the first point's.
-func (t *Test) answerTimesFirst(p *Point) string {
-	first := t.Points[0].AnswerTPS.Median
-	if first <= 0 || p.AnswerTPS.Median <= 0 {
-		return "–"
-	}
-	return fmt.Sprintf("%.2f", p.AnswerTPS.Median/first)
 }
 
 // SessionMs adds up the requests of a test whose points follow each other, or
@@ -433,27 +289,6 @@ func (t *Test) SessionMs() float64 {
 		sum += p.Total.Median
 	}
 	return sum
-}
-
-// writeGPU adds the card's side of a test, when it was sampled.
-func (t *Test) writeGPU(w io.Writer) {
-	if !slices.ContainsFunc(t.Points, func(p *Point) bool { return p.PowerW.N+p.TempC.N > 0 }) {
-		return
-	}
-	fmt.Fprintln(w)
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(tw, "GPU\tW\tmax °C\tcore MHz\tt/s per W\t")
-	for _, p := range t.Points {
-		if len(p.Samples) == 0 {
-			continue
-		}
-		perWatt := "–"
-		if v := p.PerWatt.Median; v > 0 {
-			perWatt = fmt.Sprintf("%.2f", v)
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t\n", p.Label, Num(p.PowerW.Median), Num(p.TempC.Max), Num(p.CoreMHz.Median), perWatt)
-	}
-	tw.Flush()
 }
 
 // ModelName is the best name known for the measured model.

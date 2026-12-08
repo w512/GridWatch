@@ -2,9 +2,9 @@
 
 **What does your local LLM server actually deliver?**
 
-GridWatch measures any server with an OpenAI-compatible API the way a client sees it: long prompts, a filling context window and several requests at once. It is one static binary with a live terminal UI, a headless mode and a JSON report. It is the companion of [GridCore](https://github.com/w512/GridCore), which schedules work on one GPU.
+GridWatch measures any server with an OpenAI-compatible API the way a client sees it: long prompts, a filling context window and several requests at once. It is one static binary with a live terminal UI, a headless mode, and reports in JSON, HTML and Markdown. It is the companion of [GridCore](https://github.com/w512/GridCore), which schedules work on one GPU.
 
-Status: early. `bench` has twelve tests; HTML reports, comparisons and `gridwatch watch` are not written yet.
+Status: early. `bench` has twelve tests; `gridwatch watch` is not written yet.
 
 ## Quickstart
 
@@ -22,7 +22,8 @@ No GPU or model at hand: `go run ./scripts/fakeserver` and point `-url` at `http
 |---|---|
 | `gridwatch bench` | run a suite (`-suite quick`, `standard`, `full` or a list such as `prefill,cache`), `-repeat`, `-headless`, `-out` |
 | `gridwatch probe` | one short request: models, context, usage and timings support |
-| `gridwatch report RUN.json` | print a saved run |
+| `gridwatch report RUN.json` | print a saved run; `-html`, `-md` write its pages again |
+| `gridwatch compare A.json B.json …` | up to eight runs side by side in one page; `-out`, `-md`, `NAME=A.json` to name a run |
 | `gridwatch pin https://host:port` | certificate fingerprint for `tls_pin` |
 | `gridwatch targets` | list the targets in the config |
 
@@ -48,6 +49,12 @@ In the terminal UI: `p` pauses before the next request, `s` skips the current te
 | `thermal` (`full`) | ten minutes of continuous generation | speed minute by minute |
 
 How each number is computed: [docs/methodology.md](docs/methodology.md).
+
+## Reports
+
+`bench` saves `run-….json` and, next to it, the same run as `.html` and `.md`. The HTML is a single file with charts and tables that loads nothing and runs no scripts, so it can be mailed as it is. It shows the endpoint's address and your target's notes; look at it before sending it on.
+
+`compare` ranks figures only between runs of the same model, and says what else differs.
 
 ## GPU power and temperature
 

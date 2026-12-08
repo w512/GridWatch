@@ -33,7 +33,8 @@ Usage:
   gridwatch bench   [-target NAME | -url URL] [-suite quick|standard|full|LIST] [-headless]
   gridwatch bench   -resume RUN.json            measure what an unfinished run lacks
   gridwatch probe   [-target NAME | -url URL]   one short request: what the server offers
-  gridwatch report  RUN.json                    print a saved run
+  gridwatch report  [-html] [-md] RUN.json      print a saved run, or write its pages
+  gridwatch compare [-out FILE.html] [-md] [NAME=]A.json B.json …
   gridwatch pin     https://host:port           certificate fingerprint for tls_pin
   gridwatch targets                             list targets from the config
   gridwatch version
@@ -67,15 +68,9 @@ func run(ctx context.Context, args []string) error {
 	case "pin":
 		return pin(ctx, args[1:])
 	case "report":
-		if len(args) != 2 {
-			return errors.New("usage: gridwatch report RUN.json")
-		}
-		r, err := report.Load(args[1])
-		if err != nil {
-			return err
-		}
-		r.WriteText(os.Stdout)
-		return nil
+		return showReport(args[1:])
+	case "compare":
+		return compare(args[1:])
 	case "targets":
 		return targets(args[1:])
 	case "version":
@@ -279,6 +274,13 @@ func bench(ctx context.Context, args []string) error {
 		fmt.Println()
 		result.WriteText(os.Stdout)
 		fmt.Println("\nsaved", path)
+		pages, pageErr := writePages(path, []report.Input{{Run: result}}, true, true)
+		for _, f := range pages {
+			fmt.Println("saved", f)
+		}
+		if pageErr != nil && err == nil {
+			err = pageErr
+		}
 		if result.Unfinished(len(tests)) > 0 {
 			fmt.Printf("continue with: gridwatch bench -resume %s\n", path)
 		}

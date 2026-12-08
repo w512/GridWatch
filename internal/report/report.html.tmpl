@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>{{.Title}}</title>
+<style>
+:root{color-scheme:light;--page:#f6f7f9;--card:#fff;--line:#e5e8ec;--ink:#191f26;--soft:#66707b;--bad:#b3261e;
+--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#12161b;--card:#1a1f26;--line:#2b323b;--ink:#eceff2;--soft:#9aa4af;--bad:#ff8a80;
+--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263}}
+body{margin:0;background:var(--page);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:14px 24px}
+header b{font-size:18px;margin-right:10px}
+header span{color:var(--soft)}
+main{max-width:920px;margin:0 auto;padding:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px;overflow-x:auto}
+h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--soft);margin:0 0 8px}
+h3{font-size:13px;margin:16px 0 4px}
+p{margin:0 0 8px;color:var(--soft)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:4px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--soft);font-weight:600;font-size:12px}
+th:first-child,td:first-child{text-align:left}
+td.best{font-weight:700}
+td.best::before{content:"● ";font-size:9px}
+td small{color:var(--soft);margin-left:6px}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 16px;margin:0}
+dt{color:var(--soft)}
+dd{margin:0;overflow-wrap:anywhere}
+.runs{display:flex;flex-wrap:wrap;gap:24px}
+.runs>div{flex:1 1 280px;min-width:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.tile{border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.tile span{display:block;color:var(--soft);font-size:12px}
+.tile strong{font-size:22px}
+.warn{color:var(--bad);margin:8px 0 0;padding-left:18px}
+.notes{color:var(--soft);font-size:12px;margin:8px 0 0;padding-left:18px}
+.key{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.legend{font-size:12px;color:var(--soft);margin:4px 0}
+.legend span{margin-right:14px;white-space:nowrap}
+figure{margin:0 0 8px}
+figcaption{font-size:12px;color:var(--soft)}
+svg{display:block;width:100%;height:auto}
+.grid{stroke:var(--line);stroke-width:1}
+.axis{fill:var(--soft);font-size:11px}
+.value{fill:var(--ink);font-size:11px}
+.bar:hover{opacity:.75}
+.line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.dot{opacity:0}
+.dot:hover{opacity:1}
+path.s1,circle.s1,.key.s1{fill:var(--s1);background:var(--s1)}
+path.s2,circle.s2,.key.s2{fill:var(--s2);background:var(--s2)}
+path.s3,circle.s3,.key.s3{fill:var(--s3);background:var(--s3)}
+path.s4,circle.s4,.key.s4{fill:var(--s4);background:var(--s4)}
+path.s5,circle.s5,.key.s5{fill:var(--s5);background:var(--s5)}
+path.s6,circle.s6,.key.s6{fill:var(--s6);background:var(--s6)}
+path.s7,circle.s7,.key.s7{fill:var(--s7);background:var(--s7)}
+path.s8,circle.s8,.key.s8{fill:var(--s8);background:var(--s8)}
+polyline.s1{stroke:var(--s1)}polyline.s2{stroke:var(--s2)}polyline.s3{stroke:var(--s3)}polyline.s4{stroke:var(--s4)}
+polyline.s5{stroke:var(--s5)}polyline.s6{stroke:var(--s6)}polyline.s7{stroke:var(--s7)}polyline.s8{stroke:var(--s8)}
+@media print{section{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><b>GridWatch</b><span>{{if .Compare}}comparison of {{len .Runs}} runs{{else}}{{(index .Runs 0).Label}}{{end}}</span></header>
+<main>
+<section>
+<h2>{{if .Compare}}Runs{{else}}Run{{end}}</h2>
+<div class="runs">
+{{range .Runs}}<div>
+{{if $.Compare}}<h3><span class="key s{{.Series}}"></span>{{.Label}}</h3>{{end}}
+<dl>{{range .Facts}}<dt>{{.Name}}</dt><dd>{{.Value}}</dd>{{end}}</dl>
+{{with .Warnings}}<ul class="warn">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+</div>{{end}}
+</div>
+{{with .Notices}}<ul class="warn">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+</section>
+{{with .Headlines}}<section>
+<h2>Main figures</h2>
+{{if $.Compare}}<table>
+<tr><th></th>{{range $.Runs}}<th><span class="key s{{.Series}}"></span>{{.Label}}</th>{{end}}</tr>
+{{range .}}<tr><td>{{.Name}}</td>{{range .Cells}}<td{{if .Best}} class="best"{{end}}>{{.Text}}{{with .Ratio}}<small>{{.}}</small>{{end}}</td>{{end}}</tr>
+{{end}}</table>
+<p>● best among the runs of the same model; the small figure is the value divided by that best one. Runs of a model measured once are not ranked.</p>
+{{else}}<div class="tiles">{{range .}}<div class="tile"><span>{{.Name}}</span><strong>{{(index .Cells 0).Text}}</strong></div>{{end}}</div>{{end}}
+</section>{{end}}
+{{range .Sections}}<section>
+<h2>{{.Title}}</h2>
+{{with .About}}<p>{{.}}</p>{{end}}
+{{with .Chart}}{{if .SVG}}<figure><figcaption>{{.Caption}}</figcaption>
+{{if $.Compare}}<div class="legend">{{range $.Runs}}<span><span class="key s{{.Series}}"></span>{{.Label}}</span>{{end}}</div>{{end}}
+{{.SVG}}</figure>{{end}}{{end}}
+{{range .Tables}}{{with .Caption}}<h3>{{.}}</h3>{{end}}<table>
+<tr>{{range .Head}}<th>{{.}}</th>{{end}}</tr>
+{{range .Rows}}<tr>{{range .}}<td{{if .Best}} class="best"{{end}}>{{.Text}}{{with .Ratio}}<small>{{.}}</small>{{end}}</td>{{end}}</tr>
+{{end}}</table>
+{{end}}{{with .Notes}}<ul class="notes">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+</section>
+{{end}}{{with .Timelines}}<section>
+<h2>GPU over the run</h2>
+<p>Minutes and seconds since the start of each run.</p>
+{{if $.Compare}}<div class="legend">{{range $.Runs}}<span><span class="key s{{.Series}}"></span>{{.Label}}</span>{{end}}</div>{{end}}
+{{range .}}<figure><figcaption>{{.Caption}}</figcaption>{{.SVG}}</figure>{{end}}
+</section>{{end}}
+<section>
+<h2>How the figures are made</h2>
+<dl>
+<dt>Figures</dt><dd>Medians over the repetitions, as the client sees them unless marked "srv" (the server's own timings).</dd>
+<dt>TTFT</dt><dd>Time from sending a request to its first token.</dd>
+<dt>prefill t/s</dt><dd>Prompt tokens not served from cache, divided by TTFT.</dd>
+<dt>decode t/s</dt><dd>Generated tokens after the first, divided by the time they took to arrive.</dd>
+<dt>t/s per W</dt><dd>Generation speed divided by the card's mean power while generating.</dd>
+<dt>Prompts</dt><dd>Generated text of a calibrated length, the same on every machine; a random first line keeps the cache from helping where it should not.</dd>
+<dt>Notes</dt><dd>Under each test: what was skipped, failed or could distort a figure.</dd>
+</dl>
+<p>Full definitions: docs/methodology.md of GridWatch.</p>
+</section>
+</main>
+</body>
+</html>
