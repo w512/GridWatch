@@ -7,7 +7,7 @@ import (
 )
 
 func TestParse(t *testing.T) {
-	n, err := parse("0, NVIDIA RTX PRO 4000, 62.50, 71, 2610, 14001, 98, 21721, 24467, Active, Not Active")
+	n, err := parse("0, NVIDIA GeForce RTX 4090, 62.50, 71, 2610, 14001, 98, 21721, 24467, Active, Not Active")
 	if err != nil || n.PowerW != 62.5 || n.TempC != 71 || n.CoreMHz != 2610 || n.VRAMTotalMB != 24467 || !n.Throttled {
 		t.Errorf("nvidia: %+v %v", n, err)
 	}
