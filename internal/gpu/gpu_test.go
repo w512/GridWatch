@@ -21,6 +21,12 @@ func TestParse(t *testing.T) {
 	if a, err = parse("amd,0,Sleeping card,,,,,,27947008,34342961152"); err != nil || a.PowerW != 0 || a.VRAMTotalMB == 0 {
 		t.Errorf("sleeping amd: %+v %v", a, err)
 	}
+	m, err := parse(`{"gpu_power":18.5,"gpu_ram_power":1.5,"gpu_freq_mhz":1380,"gpu_active_ratio":0.97,"gpu_mem_in_use":1073741824,` +
+		`"temp":{"cpu_temp_avg":50,"gpu_temp_avg":62.5},"memory":{"ram_total":25769803776},"soc":{"chip_name":"Apple M4 Pro"},"fans":[]}`)
+	if err != nil || m.Name != "Apple M4 Pro" || m.PowerW != 20 || m.TempC != 62.5 || m.CoreMHz != 1380 || m.UtilPct != 97 ||
+		m.VRAMUsedMB != 1024 || m.VRAMTotalMB != 24576 || m.Index != 0 {
+		t.Errorf("macmon: %+v %v", m, err)
+	}
 	if _, err = parse("command not found"); err == nil {
 		t.Error("noise must not parse")
 	}

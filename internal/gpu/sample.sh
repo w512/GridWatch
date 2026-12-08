@@ -2,6 +2,16 @@
 # the GPU, locally or fed to "sh -s" over SSH.
 #
 # NVIDIA: nvidia-smi's CSV. AMD on Linux: raw values from sysfs, marked "amd".
+# Apple silicon: macmon's JSON.
+if [ "$(uname -s)" = Darwin ]; then
+	# A shell started by SSH does not have Homebrew in its PATH.
+	for m in "$(command -v macmon)" /opt/homebrew/bin/macmon /usr/local/bin/macmon; do
+		[ -n "$m" ] && [ -x "$m" ] && exec "$m" pipe -i 250 --soc-info
+	done
+	echo "on macOS the GPU is read with macmon, which is not installed (brew install macmon)" >&2
+	exit 3
+fi
+
 if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
 	q=index,name,power.draw,temperature.gpu,clocks.sm,clocks.mem,utilization.gpu,memory.used,memory.total
 	# Older drivers do not know the throttle reasons.
@@ -21,7 +31,7 @@ for d in /sys/class/drm/card[0-9]*/device; do
 	[ -r "$d/mem_info_vram_total" ] && cards="$cards $d"
 done
 if [ -z "$cards" ]; then
-	echo "no NVIDIA or AMD GPU found (macOS is not supported yet)" >&2
+	echo "no NVIDIA or AMD GPU found" >&2
 	exit 3
 fi
 for d in $cards; do

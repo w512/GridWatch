@@ -1,12 +1,13 @@
 // Package gpu samples a graphics card while a run goes on: power, temperature,
-// clocks, load and memory. It runs nvidia-smi or reads sysfs, on this machine or
-// over SSH.
+// clocks, load and memory. It runs nvidia-smi or macmon, or reads sysfs, on this
+// machine or over SSH.
 package gpu
 
 import (
 	"bufio"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -46,8 +47,35 @@ type Source interface {
 	Latest() (Reading, bool)
 }
 
+// macmon is the part of "macmon pipe" output that matters.
+type macmon struct {
+	GPUPower    float64 `json:"gpu_power"`
+	GPURAMPower float64 `json:"gpu_ram_power"`
+	GPUFreqMHz  float64 `json:"gpu_freq_mhz"`
+	GPUActive   float64 `json:"gpu_active_ratio"` // 0 to 1
+	GPUMemory   float64 `json:"gpu_mem_in_use"`   // bytes
+	Temp        struct {
+		GPU float64 `json:"gpu_temp_avg"`
+	} `json:"temp"`
+	Memory struct {
+		Total float64 `json:"ram_total"` // shared with the CPU
+	} `json:"memory"`
+	SoC struct {
+		Chip string `json:"chip_name"`
+	} `json:"soc"`
+}
+
 // parse reads a line of sample.sh.
 func parse(line string) (Reading, error) {
+	if strings.HasPrefix(line, "{") {
+		var m macmon
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			return Reading{}, fmt.Errorf("macmon output: %w", err)
+		}
+		const mib = 1 << 20
+		return Reading{Name: m.SoC.Chip, PowerW: m.GPUPower + m.GPURAMPower, TempC: m.Temp.GPU, CoreMHz: m.GPUFreqMHz,
+			UtilPct: 100 * m.GPUActive, VRAMUsedMB: m.GPUMemory / mib, VRAMTotalMB: m.Memory.Total / mib}, nil
+	}
 	f := strings.Split(line, ",")
 	for i := range f {
 		f[i] = strings.TrimSpace(f[i])

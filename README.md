@@ -51,7 +51,7 @@ How each number is computed: [docs/methodology.md](docs/methodology.md).
 
 ## GPU power and temperature
 
-Add `-gpu local`, or `-gpu ssh://user@host` when the server is another machine (or `gpu:` in the target). The report then holds a timeline of the card and, per point, watts, temperature, clock and tokens per second per watt. NVIDIA (`nvidia-smi`) and AMD on Linux are supported. SSH must log in without a password prompt; GridWatch only reads.
+Add `-gpu local`, or `-gpu ssh://user@host` when the server is another machine (or `gpu:` in the target). The report then holds a timeline of the card and, per point, watts, temperature, clock and tokens per second per watt. NVIDIA (`nvidia-smi`), AMD on Linux and Apple silicon (`brew install macmon`) are supported. SSH must log in without a password prompt; GridWatch only reads.
 
 ## Targets, keys and TLS
 
