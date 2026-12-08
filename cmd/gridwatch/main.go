@@ -222,6 +222,9 @@ func bench(ctx context.Context, args []string) error {
 		if tf.class == "" {
 			tf.class = prior.Target.Class
 		}
+		if tf.model == "" {
+			tf.model = prior.Target.Model
+		}
 	}
 	tests, err := suite.Select(*preset)
 	if err != nil {
