@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/w512/gridwatch/internal/client"
 	"github.com/w512/gridwatch/internal/fake"
@@ -262,6 +263,47 @@ func TestVision(t *testing.T) {
 			if !blind && (len(p.Samples) != 1 || p.PromptTokens.Median-points[0].PromptTokens.Median < 200 || len(p.Flags()) != 0) {
 				t.Errorf("%s: %+v", p.Label, p.Samples)
 			}
+		}
+	}
+}
+
+func TestFullOnlyTests(t *testing.T) {
+	// Two remembered conversations: a third one pushes the first out.
+	srv := httptest.NewServer((&fake.Server{Cache: true, Remember: 2, Slots: 2, PrefillTPS: 40000, DecodeTPS: 4000}).Handler())
+	defer srv.Close()
+	c, _ := client.New(client.Options{BaseURL: srv.URL + "/v1"})
+	r := runner.New(runner.Options{Client: c, Repeat: 2, Tests: []suite.Test{
+		suite.Slots(4000, []int{0, 2}),
+		suite.Contention(),
+		suite.Idle([]int{1}),
+		suite.Thermal(300*time.Millisecond, 3),
+	}})
+	go func() {
+		for range r.Events() {
+		}
+	}()
+	run, err := r.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots := run.Tests[0].Points
+	if len(slots[0].Flags()) != 0 || slots[0].CachedTokens < 3000 {
+		t.Errorf("nothing in between: cached %v flags %v", slots[0].CachedTokens, slots[0].Flags())
+	}
+	if got := strings.Join(slots[1].Flags(), ";"); !strings.Contains(got, "read again") {
+		t.Errorf("two dialogues in between must evict: %q", got)
+	}
+	for _, p := range run.Tests[1].Points {
+		if len(p.Samples) != 2 || p.TTFT.Median <= 0 {
+			t.Errorf("contention %s: %d samples %s%s", p.Label, len(p.Samples), p.Skipped, p.Error)
+		}
+	}
+	if p := run.Tests[2].Points[0]; len(p.Samples) != 1 {
+		t.Errorf("idle must measure once, got %d", len(p.Samples))
+	}
+	for _, p := range run.Tests[3].Points {
+		if len(p.Samples) == 0 || p.DecodeTPS.Median <= 0 {
+			t.Errorf("thermal %s: %d samples %s%s", p.Label, len(p.Samples), p.Skipped, p.Error)
 		}
 	}
 }

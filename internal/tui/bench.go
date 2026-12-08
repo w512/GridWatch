@@ -5,6 +5,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -55,7 +56,7 @@ type model struct {
 	start, end              time.Time
 	paused, quitting, done  bool
 	err                     error
-	width                   int
+	width, height           int
 }
 
 func newModel(run *runner.Runner, cancel context.CancelFunc, o runner.Options) *model {
@@ -64,7 +65,7 @@ func newModel(run *runner.Runner, cancel context.CancelFunc, o runner.Options) *
 	for _, t := range o.Tests {
 		m.tests = append(m.tests, &testState{t: t})
 		for _, v := range t.Points {
-			m.weightTotal += t.Weight(v) * float64(o.Repeat)
+			m.weightTotal += t.Weight(v) * float64(t.Reps(o.Repeat))
 		}
 	}
 	return m
@@ -88,7 +89,7 @@ func (m *model) state(id string) *testState {
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
 	case tickMsg:
 		return m, tick()
 	case tea.KeyPressMsg:
@@ -145,7 +146,7 @@ func (m *model) event(e suite.Event) {
 		m.samples++
 	case suite.PointDone:
 		t.points = append(t.points, e.Result)
-		m.weightDone += t.t.Weight(e.Result.Value) * float64(m.repeat)
+		m.weightDone += t.t.Weight(e.Result.Value) * float64(t.t.Reps(m.repeat))
 	case suite.Message:
 		m.message = e.Text
 	}
@@ -202,6 +203,12 @@ func headline(test string, p *report.Point) string {
 		v = report.Num(p.TTFT.Median) + dim.Render(fmt.Sprintf(" ms ttft, call ready %s ms, valid %d/%d", report.Num(p.ToolCall.Median), p.ValidTools, len(p.Samples)))
 	case "vision":
 		v = report.Num(p.TTFT.Median) + dim.Render(fmt.Sprintf(" ms ttft, %.0f prompt tokens", p.PromptTokens.Median))
+	case "slots":
+		v = report.Num(p.TTFT.Median) + dim.Render(" ms ttft, cold "+report.Num(p.ColdTTFT.Median))
+	case "contention":
+		v = report.Num(p.TTFT.Median) + dim.Render(" ms ttft, "+report.Num(p.DecodeTPS.Median)+" t/s")
+	case "idle":
+		v = report.Num(p.TTFT.Median) + dim.Render(" ms ttft")
 	case "concurrency":
 		v = report.Num(p.AggregateTPS.Median) + dim.Render(" t/s total, "+report.Num(p.DecodeTPS.Median)+" each")
 	default:
@@ -211,6 +218,31 @@ func headline(test string, p *report.Point) string {
 		v += warn.Render(" !")
 	}
 	return v
+}
+
+// visible says how many of each test's latest points to list in room lines. The
+// running or last finished test comes first, then older ones as long as they fit
+// whole.
+func visible(tests []*testState, room int) []int {
+	out := make([]int, len(tests))
+	room -= len(tests) // a title each
+	latest := true
+	for i := len(tests) - 1; i >= 0; i-- {
+		n := len(tests[i].points)
+		if n == 0 {
+			continue
+		}
+		if latest {
+			out[i] = max(0, min(n, room))
+		} else if n <= room {
+			out[i] = n
+		} else {
+			break
+		}
+		latest = false
+		room -= out[i]
+	}
+	return out
 }
 
 func (m *model) View() tea.View {
@@ -250,6 +282,9 @@ func (m *model) View() tea.View {
 	default:
 		c := m.current
 		status = fmt.Sprintf("%s @ %s · run %d/%d", c.Test, c.Point, c.Rep, c.Reps)
+		if c.Reps == 0 { // as many as fit into a period
+			status = fmt.Sprintf("%s @ %s · request %d", c.Test, c.Point, c.Rep)
+		}
 		if m.paused {
 			status += warn.Render("  paused before the next request")
 		}
@@ -266,6 +301,15 @@ func (m *model) View() tea.View {
 	}
 	b.WriteString(box.Width(inner+4).Render(status) + "\n")
 
+	// Lines left for the results: the screen minus what is above and below.
+	// Lines left for results: the screen without what is above, the borders,
+	// the message and the key help.
+	room := math.MaxInt
+	if m.height > 0 {
+		room = m.height - lipgloss.Height(b.String()) - 3
+	}
+	shown := visible(m.tests, room)
+
 	var res strings.Builder
 	for i, t := range m.tests {
 		mark := dim.Render("○")
@@ -279,8 +323,11 @@ func (m *model) View() tea.View {
 			res.WriteString("\n")
 		}
 		fmt.Fprintf(&res, "%s %s", mark, t.t.Title)
-		for _, p := range t.points {
-			fmt.Fprintf(&res, "\n    %6s  %s", p.Label, headline(t.t.ID, p))
+		if hidden := len(t.points) - shown[i]; hidden > 0 {
+			res.WriteString(dim.Render(fmt.Sprintf("  (%d more)", hidden)))
+		}
+		for _, p := range t.points[len(t.points)-shown[i]:] {
+			fmt.Fprintf(&res, "\n    %7s  %s", p.Label, headline(t.t.ID, p))
 		}
 	}
 	b.WriteString(box.Width(inner+4).Render(res.String()) + "\n")

@@ -29,7 +29,7 @@ var version = "dev"
 const usage = `gridwatch measures local LLM servers through their OpenAI-compatible API.
 
 Usage:
-  gridwatch bench   [-target NAME | -url URL] [-suite quick|standard|LIST] [-headless]
+  gridwatch bench   [-target NAME | -url URL] [-suite quick|standard|full|LIST] [-headless]
   gridwatch probe   [-target NAME | -url URL]   one short request: what the server offers
   gridwatch report  RUN.json                    print a saved run
   gridwatch pin     https://host:port           certificate fingerprint for tls_pin
@@ -146,7 +146,7 @@ func (f *targetFlags) resolve() (*resolved, error) {
 	switch f.class {
 	case "":
 	case "interactive", "background", "batch":
-		o.Headers = map[string]string{"X-GridCore-Class": f.class}
+		o.Headers = map[string]string{client.ClassHeader: f.class}
 	default:
 		return nil, fmt.Errorf("unknown class %q", f.class)
 	}
@@ -173,7 +173,7 @@ func bench(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
 	var tf targetFlags
 	tf.register(fs)
-	preset := fs.String("suite", "quick", "quick, standard or a list: prefill,decode,spec,cache,vision,tools,concurrency")
+	preset := fs.String("suite", "quick", "quick, standard, full or a list of tests: prefill,decode,spec,cache,vision,tools,concurrency,slots,contention,idle,thermal")
 	repeat := fs.Int("repeat", 3, "measured repetitions of every point")
 	ctxTokens := fs.Int("ctx", 0, "context tokens per request, if the server does not report it")
 	out := fs.String("out", "runs", "directory for the JSON report")

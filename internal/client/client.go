@@ -18,6 +18,9 @@ import (
 	"time"
 )
 
+// ClassHeader tells GridCore how urgent a request is.
+const ClassHeader = "X-GridCore-Class"
+
 // Options configures a Client.
 type Options struct {
 	BaseURL  string // e.g. http://host:8080/v1
@@ -110,7 +113,7 @@ func IsContextOverflow(err error) bool {
 		(strings.Contains(body, "context") || strings.Contains(body, "too long") || strings.Contains(body, "too many tokens"))
 }
 
-func (c *Client) do(ctx context.Context, method, u string, body []byte) (*http.Response, error) {
+func (c *Client) do(ctx context.Context, method, u string, body []byte, class string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -123,6 +126,9 @@ func (c *Client) do(ctx context.Context, method, u string, body []byte) (*http.R
 	}
 	for k, v := range c.opts.Headers {
 		req.Header.Set(k, v)
+	}
+	if class != "" {
+		req.Header.Set(ClassHeader, class)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -137,7 +143,7 @@ func (c *Client) do(ctx context.Context, method, u string, body []byte) (*http.R
 }
 
 func (c *Client) getJSON(ctx context.Context, u string, v any) error {
-	resp, err := c.do(ctx, http.MethodGet, u, nil)
+	resp, err := c.do(ctx, http.MethodGet, u, nil, "")
 	if err != nil {
 		return err
 	}
@@ -219,6 +225,7 @@ type Request struct {
 	Tools     []Tool
 	Images    []string // data URLs, shown to the model before User's text
 	Preamble  string   // text before the images
+	Class     string   // GridCore request class; overrides the client's
 }
 
 // Usage is the token accounting reported by the server.
@@ -337,7 +344,7 @@ func (c *Client) Chat(ctx context.Context, r Request, progress Progress) (*Resul
 	}
 
 	start := time.Now()
-	resp, err := c.do(ctx, http.MethodPost, c.base+"/chat/completions", raw)
+	resp, err := c.do(ctx, http.MethodPost, c.base+"/chat/completions", raw, r.Class)
 	if err != nil {
 		return nil, err
 	}

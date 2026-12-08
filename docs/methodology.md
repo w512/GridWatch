@@ -25,6 +25,14 @@ Every point is measured `-repeat` times (3 by default) and reported as the media
 
 **Images** (`vision`). The same short question without a picture (the "text" point) and with a generated square PNG of 512, 1024 and 2048 pixels. Every picture differs, so none can come from a cache. Reported: prompt tokens and TTFT, and how much each adds over the text point. A picture that adds fewer than 32 tokens is marked as probably ignored. If the server refuses images, the picture points are skipped.
 
+**Slot eviction** (`slots`, only in `full`). A dialogue with a prompt of about 16K tokens, then 0 to 3 other dialogues of the same size, then a short second turn of the first one. Reported per number of other dialogues: cached tokens and TTFT of that second turn, and TTFT as a share of the first turn ("cold"). The second turn is judged for reuse as in the cache test.
+
+**Contention** (`contention`, only in `full`). A short request (about 1K tokens in, 128 out), alone and while background streams generate: one or two sent with `X-GridCore-Class: batch`, or two with the same `interactive` class as the measured request. Servers other than GridCore ignore the header, so for them the last two points are the same situation. The measured request is sent once every background stream has produced text, or after 15 seconds; in that case the sample says how many were running.
+
+**Idle** (`idle`, only in `full`). A short request to wake the server, then nothing for 1, 6 or 15 minutes, then the measured request (about 1K tokens). Each pause is measured once. The pauses only mean something if nobody else uses the server.
+
+**Sustained load** (`thermal`, only in `full`). Ten minutes of back-to-back requests of 512 tokens. A request belongs to the minute in which it started. Reported per minute: decode t/s and its ratio to the first minute. Temperature and clocks are not recorded yet.
+
 **Flags.** A point is marked when something could distort it: part of the prompt came from cache, the answer was shorter than asked (after one retry), a parallel stream waited in the queue, or the server sent no usage and token counts are estimates.
 
 **Context window.** Points that do not fit the context reported by llama-server's `/props` (or `-ctx`) are skipped. Without that information they are tried, and skipped if the server refuses the prompt.

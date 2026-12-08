@@ -85,6 +85,7 @@ type Point struct {
 
 	ToolCall   stats.Summary `json:"tool_call_ms"`
 	ValidTools int           `json:"valid_tool_samples,omitempty"`
+	ColdTTFT   stats.Summary `json:"cold_ttft_ms"`
 }
 
 // Sample is one repetition. Zero means "not measured".
@@ -106,6 +107,7 @@ type Sample struct {
 	ToolCalls        int     `json:"tool_calls,omitempty"`
 	ToolCallMs       float64 `json:"tool_call_ms,omitempty"` // until the arguments were complete
 	ToolsValid       bool    `json:"tools_valid,omitempty"`
+	ColdTTFTms       float64 `json:"cold_ttft_ms,omitempty"` // of the same dialogue, before others ran
 
 	GapP50ms float64 `json:"gap_p50_ms,omitempty"`
 	GapP90ms float64 `json:"gap_p90_ms,omitempty"`
@@ -137,6 +139,7 @@ func (p *Point) Summarise() {
 	}
 	slices.Sort(cached)
 	p.CachedTokens = stats.Quantile(cached, 0.5)
+	p.ColdTTFT = of(func(s Sample) float64 { return s.ColdTTFTms })
 	p.ToolCall = of(func(s Sample) float64 { return s.ToolCallMs })
 	p.DraftN, p.DraftAccepted, p.ValidTools = 0, 0, 0
 	for _, s := range p.Samples {
@@ -225,6 +228,12 @@ func (r *Run) WriteText(w io.Writer) {
 		switch t.ID {
 		case "cache":
 			fmt.Fprintln(tw, "point\tprompt\tcached\tTTFT ms\tof turn 1\t")
+		case "slots":
+			fmt.Fprintln(tw, "other dialogues\tprompt\tcached\tTTFT ms\tof cold\t")
+		case "contention":
+			fmt.Fprintln(tw, "background\tTTFT ms\t× alone\tdecode t/s\t× alone\t")
+		case "thermal":
+			fmt.Fprintln(tw, "period\tdecode t/s\tsrv decode\t× first\t")
 		case "vision":
 			fmt.Fprintln(tw, "image\tprompt\tpicture tokens\tTTFT ms\tover text ms\t")
 		case "tools":
@@ -246,6 +255,14 @@ func (r *Run) WriteText(w io.Writer) {
 			case "cache":
 				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
 					Num(p.TTFT.Median), t.ofFirst(p))
+			case "slots":
+				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
+					Num(p.TTFT.Median), percent(p.TTFT.Median, p.ColdTTFT.Median))
+			case "contention":
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t\n", p.Label, Num(p.TTFT.Median), t.timesFirstTTFT(p),
+					Num(p.DecodeTPS.Median), t.timesFirst(p))
+			case "thermal":
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t\n", p.Label, Num(p.DecodeTPS.Median), Num(p.ServerDecode.Median), t.timesFirst(p))
 			case "vision":
 				fmt.Fprintf(tw, "%s\t%.0f\t%s\t%s\t%s\t\n", p.Label, p.PromptTokens.Median,
 					Num(t.OverFirst(p, func(q *Point) float64 { return q.PromptTokens.Median })), Num(p.TTFT.Median),
@@ -280,13 +297,25 @@ func (r *Run) WriteText(w io.Writer) {
 	}
 }
 
-// ofFirst is p's time to first token as a share of the first point's.
-func (t *Test) ofFirst(p *Point) string {
+func percent(v, of float64) string {
+	if v <= 0 || of <= 0 {
+		return "–"
+	}
+	return fmt.Sprintf("%.0f%%", 100*v/of)
+}
+
+// timesFirstTTFT is p's time to first token relative to the first point's.
+func (t *Test) timesFirstTTFT(p *Point) string {
 	first := t.Points[0].TTFT.Median
 	if first <= 0 || p.TTFT.Median <= 0 {
 		return "–"
 	}
-	return fmt.Sprintf("%.0f%%", 100*p.TTFT.Median/first)
+	return fmt.Sprintf("%.2f", p.TTFT.Median/first)
+}
+
+// ofFirst is p's time to first token as a share of the first point's.
+func (t *Test) ofFirst(p *Point) string {
+	return percent(p.TTFT.Median, t.Points[0].TTFT.Median)
 }
 
 // timesFirst is p's decode rate relative to the first point's.

@@ -69,11 +69,23 @@ type Test struct {
 	Title  string
 	Points []int
 	Weight func(value int) float64 // relative cost of one sample, for the ETA
+	once   bool                    // repeating would take too long
 	run    func(ctx context.Context, e *Env, out *report.Test, points []int)
+}
+
+// Reps is how often the test measures a point when the run asks for n.
+func (t Test) Reps(n int) int {
+	if t.once {
+		return 1
+	}
+	return n
 }
 
 // Run warms the server up and measures every point.
 func (t Test) Run(ctx context.Context, e *Env, out *report.Test) {
+	own := *e
+	own.Repeat = t.Reps(e.Repeat)
+	e = &own
 	e.Emit(Event{Kind: TestStarted, Test: t.ID})
 	// The warmup is not recorded; it loads weights and opens the connection.
 	if _, err := e.chat(ctx, client.Request{User: prompt.Build(e.Calibration, 0, rand.Uint64(), 0, "Say hello."), MaxTokens: 8}, nil); err != nil && ctx.Err() == nil {

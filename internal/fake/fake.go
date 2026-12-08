@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ type Server struct {
 	NoTimings     bool
 	Cache         bool // reuse the common prefix with an earlier conversation
 	HideCached    bool // do so without saying how much
+	Remember      int  // conversations kept for reuse; default 8
 	NoVision      bool // refuse images
 	BadToolArgs   bool // answer tool requests with broken JSON
 	DraftAccept   int  // percent of drafted tokens kept; 0: no drafts reported
@@ -39,16 +41,26 @@ type Server struct {
 func (s *Server) reuse(conversation, reply string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	best := 0
-	for _, old := range s.seen {
+	keep := s.Remember
+	if keep == 0 {
+		keep = 8
+	}
+	best, from := 0, -1
+	for i, old := range s.seen {
 		n := 0
 		for n < len(old) && n < len(conversation) && old[n] == conversation[n] {
 			n++
 		}
-		best = max(best, n)
+		if n > best {
+			best, from = n, i
+		}
+	}
+	// A continued conversation replaces its older self.
+	if from >= 0 && best*2 > len(s.seen[from]) {
+		s.seen = slices.Delete(s.seen, from, from+1)
 	}
 	s.seen = append(s.seen, conversation+reply)
-	if len(s.seen) > 8 {
+	if len(s.seen) > keep {
 		s.seen = s.seen[1:]
 	}
 	return best

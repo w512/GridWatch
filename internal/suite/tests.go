@@ -206,36 +206,50 @@ func combine(results []*client.Result) report.Sample {
 	return s
 }
 
+func standard() []Test {
+	return []Test{
+		Prefill([]int{k, 4 * k, 8 * k, 16 * k, 32 * k, 64 * k, 128 * k}),
+		Decode([]int{0, 8 * k, 32 * k, 64 * k}),
+		Spec(),
+		Cache(20*k, 5),
+		Vision([]int{0, 512, 1024, 2048}),
+		Tools(10 * k),
+		Concurrency([]int{1, 2, 3, 4}),
+	}
+}
+
 // Presets of the suite.
 var presets = map[string]func() []Test{
 	"quick": func() []Test {
 		return []Test{Prefill([]int{k, 4 * k, 8 * k, 16 * k}), Decode([]int{0, 8 * k, 32 * k}), Concurrency([]int{1, 2})}
 	},
-	"standard": func() []Test {
-		return []Test{
-			Prefill([]int{k, 4 * k, 8 * k, 16 * k, 32 * k, 64 * k, 128 * k}),
-			Decode([]int{0, 8 * k, 32 * k, 64 * k}),
-			Spec(),
-			Cache(20*k, 5),
-			Vision([]int{0, 512, 1024, 2048}),
-			Tools(10 * k),
-			Concurrency([]int{1, 2, 3, 4}),
-		}
+	"standard": standard,
+	"full": func() []Test {
+		return append(standard(),
+			Slots(16*k, []int{0, 1, 2, 3}),
+			Contention(),
+			Idle([]int{60, 360, 900}),
+			Thermal(time.Minute, 10), // last: it leaves the GPU hot
+		)
 	},
 }
 
 // Select resolves a preset name or a comma-separated list of test ids (taken
-// from the standard preset).
+// from the full preset).
 func Select(spec string) ([]Test, error) {
 	if p, ok := presets[spec]; ok {
 		return p(), nil
 	}
+	all := presets["full"]()
 	var out []Test
 	for _, id := range strings.Split(spec, ",") {
-		all := presets["standard"]()
 		i := slices.IndexFunc(all, func(t Test) bool { return t.ID == strings.TrimSpace(id) })
 		if i < 0 {
-			return nil, fmt.Errorf("unknown suite or test %q (suites: quick, standard; tests: prefill, decode, spec, cache, vision, tools, concurrency)", id)
+			ids := make([]string, len(all))
+			for j, t := range all {
+				ids[j] = t.ID
+			}
+			return nil, fmt.Errorf("unknown suite or test %q (suites: quick, standard, full; tests: %s)", id, strings.Join(ids, ", "))
 		}
 		out = append(out, all[i])
 	}
