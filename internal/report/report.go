@@ -82,6 +82,9 @@ type Point struct {
 	// Speculative decoding, summed over the samples.
 	DraftN        int `json:"draft_n,omitempty"`
 	DraftAccepted int `json:"draft_accepted,omitempty"`
+
+	ToolCall   stats.Summary `json:"tool_call_ms"`
+	ValidTools int           `json:"valid_tool_samples,omitempty"`
 }
 
 // Sample is one repetition. Zero means "not measured".
@@ -100,6 +103,9 @@ type Sample struct {
 	AggregateTPS     float64 `json:"aggregate_tps,omitempty"`
 	DraftN           int     `json:"draft_n,omitempty"`
 	DraftAccepted    int     `json:"draft_accepted,omitempty"`
+	ToolCalls        int     `json:"tool_calls,omitempty"`
+	ToolCallMs       float64 `json:"tool_call_ms,omitempty"` // until the arguments were complete
+	ToolsValid       bool    `json:"tools_valid,omitempty"`
 
 	GapP50ms float64 `json:"gap_p50_ms,omitempty"`
 	GapP90ms float64 `json:"gap_p90_ms,omitempty"`
@@ -131,8 +137,12 @@ func (p *Point) Summarise() {
 	}
 	slices.Sort(cached)
 	p.CachedTokens = stats.Quantile(cached, 0.5)
-	p.DraftN, p.DraftAccepted = 0, 0
+	p.ToolCall = of(func(s Sample) float64 { return s.ToolCallMs })
+	p.DraftN, p.DraftAccepted, p.ValidTools = 0, 0, 0
 	for _, s := range p.Samples {
+		if s.ToolsValid {
+			p.ValidTools++
+		}
 		p.DraftN += s.DraftN
 		p.DraftAccepted += s.DraftAccepted
 	}
@@ -215,6 +225,8 @@ func (r *Run) WriteText(w io.Writer) {
 		switch t.ID {
 		case "cache":
 			fmt.Fprintln(tw, "point\tprompt\tcached\tTTFT ms\tof turn 1\t")
+		case "tools":
+			fmt.Fprintln(tw, "system prompt\tprompt\tcached\tTTFT ms\tcall ready ms\tvalid calls\t")
 		case "spec":
 			fmt.Fprintln(tw, "output\tdecode t/s\tsrv decode\tdrafted\taccepted\t× prose\t")
 		default:
@@ -232,6 +244,9 @@ func (r *Run) WriteText(w io.Writer) {
 			case "cache":
 				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
 					Num(p.TTFT.Median), t.ofFirst(p))
+			case "tools":
+				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t%d/%d\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
+					Num(p.TTFT.Median), Num(p.ToolCall.Median), p.ValidTools, len(p.Samples))
 			case "spec":
 				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t\n", p.Label, Num(p.DecodeTPS.Median), Num(p.ServerDecode.Median),
 					p.DraftN, p.Accepted(), t.timesFirst(p))

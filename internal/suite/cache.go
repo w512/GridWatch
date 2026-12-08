@@ -48,60 +48,22 @@ func Cache(tokens, turns int) Test {
 }
 
 func (e *Env) conversations(ctx context.Context, out *report.Test, tokens int, turns []int) {
-	for _, turn := range turns {
-		out.Points = append(out.Points, &report.Point{Label: fmt.Sprintf("turn %d", turn), Value: turn})
-	}
-	reported := make([]bool, len(turns))
-	done := func(i int) {
-		reported[i] = true
-		e.Emit(Event{Kind: PointDone, Test: out.ID, Point: out.Points[i].Label, Result: clone(out.Points[i])})
-		e.Changed()
-	}
-	// stop closes the points that are still open when the test ends early.
-	stop := func(reason string) {
-		for i, p := range out.Points {
-			if len(p.Samples) == 0 && p.Error == "" {
-				p.Skipped = reason
-			}
-			if !reported[i] {
-				done(i)
-			}
-		}
-	}
-	if !e.fits(tokens+len(turns)*(cacheAnswer+cacheTurnTokens), 0) {
-		stop(fmt.Sprintf("does not fit the %d token context", e.Context))
-		return
-	}
-
-	for rep := 1; rep <= e.Repeat; rep++ {
-		var history []client.Message
-		var previousPrompt int
-		var firstTTFT float64
-		for i, p := range out.Points {
-			if e.Wait(ctx) != nil {
-				stop("stopped before it was measured")
-				return
-			}
+	var history []client.Message
+	var previousPrompt int
+	var firstTTFT float64
+	e.sequences(ctx, out, turns, func(turn int) string { return fmt.Sprintf("turn %d", turn) },
+		e.fits(tokens+len(turns)*(cacheAnswer+cacheTurnTokens), 0),
+		func(ctx context.Context, i, rep int, label string) (report.Sample, error) {
 			user := prompt.Build(e.Calibration, tokens, rand.Uint64(), seed("cache", tokens, rep), prompt.ShortAnswer)
-			if i > 0 {
+			if i == 0 {
+				history = nil
+			} else {
 				user = followUps[(i-1)%len(followUps)]
 			}
-			e.Emit(Event{Kind: SampleStarted, Test: out.ID, Point: p.Label, Rep: rep, Reps: e.Repeat})
 			res, err := e.chat(ctx, client.Request{History: history, User: user, MaxTokens: cacheAnswer},
-				e.progress(out.ID, p.Label, rep))
-			if ctx.Err() != nil {
-				stop("stopped before it was measured")
-				return
-			}
-			if client.IsContextOverflow(err) {
-				stop("server refused the prompt as too long")
-				return
-			}
+				e.progress(out.ID, label, rep))
 			if err != nil {
-				p.Error = err.Error()
-				e.Emit(Event{Kind: Message, Test: out.ID, Text: p.Label + ": " + p.Error})
-				stop("an earlier turn failed")
-				return
+				return report.Sample{}, err
 			}
 			history = append(history,
 				client.Message{Role: "user", Content: user},
@@ -112,24 +74,16 @@ func (e *Env) conversations(ctx context.Context, out *report.Test, tokens int, t
 			if i == 0 {
 				firstTTFT = s.TTFTms
 			} else {
-				judgeReuse(&s, previousPrompt, firstTTFT)
+				judgeReuse(&s, previousPrompt, firstTTFT, "history was read again")
 			}
 			previousPrompt = s.PromptTokens
-			p.Samples = append(p.Samples, s)
-			p.Summarise()
-			e.Emit(Event{Kind: SampleDone, Test: out.ID, Point: p.Label, Rep: rep, Reps: e.Repeat, Sample: &s})
-			e.Changed()
-			if rep == e.Repeat {
-				done(i)
-			}
-			sleep(ctx, e.Pause)
-		}
-	}
+			return s, nil
+		})
 }
 
-// judgeReuse flags a later turn by what the server says it took from the cache
+// judgeReuse flags a request that should reuse an earlier one by what the server says it took from the cache
 // and, because not every server says, by how long the turn took.
-func judgeReuse(s *report.Sample, previousPrompt int, firstTTFT float64) {
+func judgeReuse(s *report.Sample, previousPrompt int, firstTTFT float64, miss string) {
 	// Reuse is the point here, and a prefill rate over a few new tokens (or
 	// over cached ones the server did not mention) would be meaningless.
 	s.Flags = slices.DeleteFunc(s.Flags, func(f string) bool { return f == flagCached })
@@ -139,6 +93,6 @@ func judgeReuse(s *report.Sample, previousPrompt int, firstTTFT float64) {
 	case s.TTFTms < firstTTFT/2:
 		s.Flags = append(s.Flags, "server reports no reuse, but the turn was much faster than the first")
 	default:
-		s.Flags = append(s.Flags, "history was read again")
+		s.Flags = append(s.Flags, miss)
 	}
 }

@@ -223,6 +223,68 @@ func (e *Env) points(ctx context.Context, out *report.Test, values []int, label 
 	}
 }
 
+// sequences drives tests in which a repetition goes through all points in
+// order, each depending on the ones before: the first failure ends the test.
+// A point is reported as done during the last repetition.
+func (e *Env) sequences(ctx context.Context, out *report.Test, values []int, label func(int) string, fits bool,
+	step func(ctx context.Context, i, rep int, label string) (report.Sample, error)) {
+	for _, v := range values {
+		out.Points = append(out.Points, &report.Point{Label: label(v), Value: v})
+	}
+	reported := make([]bool, len(values))
+	done := func(i int) {
+		reported[i] = true
+		e.Emit(Event{Kind: PointDone, Test: out.ID, Point: out.Points[i].Label, Result: clone(out.Points[i])})
+		e.Changed()
+	}
+	// stop closes the points that are still open when the test ends early.
+	stop := func(reason string) {
+		for i, p := range out.Points {
+			if len(p.Samples) == 0 && p.Error == "" {
+				p.Skipped = reason
+			}
+			if !reported[i] {
+				done(i)
+			}
+		}
+	}
+	if !fits {
+		stop(fmt.Sprintf("does not fit the %d token context", e.Context))
+		return
+	}
+	for rep := 1; rep <= e.Repeat; rep++ {
+		for i, p := range out.Points {
+			if e.Wait(ctx) != nil {
+				stop("stopped before it was measured")
+				return
+			}
+			e.Emit(Event{Kind: SampleStarted, Test: out.ID, Point: p.Label, Rep: rep, Reps: e.Repeat})
+			s, err := step(ctx, i, rep, p.Label)
+			switch {
+			case ctx.Err() != nil:
+				stop("stopped before it was measured")
+				return
+			case client.IsContextOverflow(err):
+				stop("server refused the prompt as too long")
+				return
+			case err != nil:
+				p.Error = err.Error()
+				e.Emit(Event{Kind: Message, Test: out.ID, Text: p.Label + ": " + p.Error})
+				stop("an earlier step failed")
+				return
+			}
+			p.Samples = append(p.Samples, s)
+			p.Summarise()
+			e.Emit(Event{Kind: SampleDone, Test: out.ID, Point: p.Label, Rep: rep, Reps: e.Repeat, Sample: &s})
+			e.Changed()
+			if rep == e.Repeat {
+				done(i)
+			}
+			sleep(ctx, e.Pause)
+		}
+	}
+}
+
 func clone(p *report.Point) *report.Point {
 	c := *p
 	c.Samples = slices.Clone(p.Samples)

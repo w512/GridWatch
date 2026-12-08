@@ -197,12 +197,26 @@ type Message struct {
 	Content string `json:"content"`
 }
 
+// Tool is a function offered to the model.
+type Tool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters"`
+}
+
+// ToolCall is a function the model asked for.
+type ToolCall struct {
+	Name      string
+	Arguments string // as sent: possibly not valid JSON
+}
+
 // Request is one chat completion.
 type Request struct {
 	System    string
 	History   []Message // between the system prompt and User
 	User      string
 	MaxTokens int
+	Tools     []Tool
 }
 
 // Usage is the token accounting reported by the server.
@@ -230,6 +244,8 @@ type Result struct {
 	FinishReason string
 	Content      string
 	Reasoning    string
+	ToolCalls    []ToolCall
+	LastToolCall time.Duration // last piece of a tool call; zero if none
 
 	FirstToken   time.Duration // first reasoning or content text
 	FirstContent time.Duration // first content text; zero if none
@@ -252,6 +268,13 @@ type chunk struct {
 			Content          string `json:"content"`
 			Reasoning        string `json:"reasoning"`
 			ReasoningContent string `json:"reasoning_content"`
+			ToolCalls        []struct {
+				Index    int `json:"index"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
@@ -284,6 +307,13 @@ func (c *Client) Chat(ctx context.Context, r Request, progress Progress) (*Resul
 	}
 	if c.opts.Model != "" {
 		body["model"] = c.opts.Model
+	}
+	if len(r.Tools) > 0 {
+		tools := make([]map[string]any, len(r.Tools))
+		for i, t := range r.Tools {
+			tools[i] = map[string]any{"type": "function", "function": t}
+		}
+		body["tools"] = tools
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -335,8 +365,20 @@ func (c *Client) Chat(ctx context.Context, r Request, progress Progress) (*Resul
 					}
 					think := choice.Delta.ReasoningContent + choice.Delta.Reasoning
 					text := choice.Delta.Content
-					if think == "" && text == "" {
+					calls := choice.Delta.ToolCalls
+					if think == "" && text == "" && len(calls) == 0 {
 						continue
+					}
+					for _, call := range calls {
+						if call.Index < 0 || call.Index > 255 {
+							return nil, fmt.Errorf("bad tool call index %d", call.Index)
+						}
+						for len(res.ToolCalls) <= call.Index {
+							res.ToolCalls = append(res.ToolCalls, ToolCall{})
+						}
+						res.ToolCalls[call.Index].Name += call.Function.Name
+						res.ToolCalls[call.Index].Arguments += call.Function.Arguments
+						res.LastToolCall = at
 					}
 					content.WriteString(text)
 					reasoning.WriteString(think)

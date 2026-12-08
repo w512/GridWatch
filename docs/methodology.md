@@ -4,7 +4,7 @@ All times are taken with a monotonic clock on the client, from the moment the re
 
 | Number | Definition |
 |---|---|
-| TTFT | arrival of the first chunk with reasoning or content text |
+| TTFT | arrival of the first chunk with reasoning, content or tool call text |
 | prefill t/s | (prompt tokens − cached tokens) / TTFT; includes network and queueing |
 | decode t/s | (completion tokens − 1) / (last chunk − first chunk); tokens come from `usage`, because speculative decoding puts several into one chunk |
 | total t/s | parallel test: all completion tokens / (last chunk of any stream − first chunk of any stream) |
@@ -20,6 +20,8 @@ Every point is measured `-repeat` times (3 by default) and reported as the media
 **Conversation cache** (`cache`). One repetition is a conversation of five turns: a prompt of about 20K tokens, then four short questions. Each request carries the whole history, including the server's own answers (their text, not their reasoning), as a chat client would; answers are limited to 64 tokens. Reported per turn: prompt tokens, cached tokens as the server states them (llama.cpp's `cache_n` or `usage.prompt_tokens_details.cached_tokens`; the median counts zeros), TTFT, and TTFT as a share of turn 1. A later turn counts as reused if the cached tokens cover at least half of the previous turn's prompt. Otherwise it is marked: "history was read again", or, if it still took less than half the time of turn 1, "server reports no reuse, but the turn was much faster than the first". No prefill rate is given for later turns, and no decode rate for any turn. The test is skipped if the whole conversation does not fit the context.
 
 **Speculation** (`spec`). Four kinds of output: prose, new code, JSON (512 tokens each) and an edit, where the model prints back a source file of about 270 lines with one string replaced (up to 4096 tokens). Reported per kind: decode t/s, drafted tokens, the share accepted (llama.cpp's `draft_n` and `draft_n_accepted`, summed over repetitions; "–" if the server reports none) and decode speed relative to prose. Repetitions of the first three kinds ask about different subjects, because some speculators remember earlier requests; for the same reason, a server that has run this test before may do better on a second run. An edit answer is marked unless it contains the new string and at least 95% of the file's non-blank lines. Output that includes reasoning is marked, since it mixes another kind of text into the numbers. A server without speculative decoding still shows the speed per kind.
+
+**Tool calls** (`tools`). The request has a system prompt of about 10K tokens and 20 function definitions, and a task that needs a call. One repetition is two requests: **cold**, with a fresh system prompt, and **cached**, with the same system prompt and tools and another task. Reported: TTFT, the time until the last piece of the tool call arguments, and how many answers were valid. Valid means at least one call, and every call names an offered function with a JSON object holding all its required arguments. This checks the form of the call, not whether it was the right one. The cached request is judged for reuse as in the cache test.
 
 **Flags.** A point is marked when something could distort it: part of the prompt came from cache, the answer was shorter than asked (after one retry), a parallel stream waited in the queue, or the server sent no usage and token counts are estimates.
 

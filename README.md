@@ -4,7 +4,7 @@
 
 GridWatch measures any server with an OpenAI-compatible API the way a client sees it: long prompts, a filling context window and several requests at once. It is one static binary with a live terminal UI, a headless mode and a JSON report. It is the companion of [GridCore](https://github.com/w512/GridCore), which schedules work on one GPU.
 
-Status: early. `bench` has five tests; HTML reports, comparisons, GPU power sampling and `gridwatch watch` are not written yet.
+Status: early. `bench` has six tests; HTML reports, comparisons, GPU power sampling and `gridwatch watch` are not written yet.
 
 ## Quickstart
 
@@ -20,7 +20,7 @@ No GPU or model at hand: `go run ./scripts/fakeserver` and point `-url` at `http
 
 | | |
 |---|---|
-| `gridwatch bench` | run a suite (`-suite quick`, `standard` or `prefill,decode,spec,cache,concurrency`), `-repeat`, `-headless`, `-out` |
+| `gridwatch bench` | run a suite (`-suite quick`, `standard` or `prefill,decode,spec,cache,tools,concurrency`), `-repeat`, `-headless`, `-out` |
 | `gridwatch probe` | one short request: models, context, usage and timings support |
 | `gridwatch report RUN.json` | print a saved run |
 | `gridwatch pin https://host:port` | certificate fingerprint for `tls_pin` |
@@ -36,6 +36,7 @@ In the terminal UI: `p` pauses before the next request, `s` skips the current te
 | `decode` | context already filled before generating | generation tokens/s |
 | `spec` (not in `quick`) | kind of output: prose, code, JSON, reprinting a file with one edit | generation tokens/s, accepted draft tokens |
 | `cache` (not in `quick`) | follow-up turns after a 20K-token prompt | cached tokens and time to first token per turn |
+| `tools` (not in `quick`) | a 10K-token system prompt with 20 tools, cold and cached | time to first token, time until the call is complete, valid calls |
 | `concurrency` | requests sent at once | tokens/s in total and per stream, queueing |
 
 How each number is computed: [docs/methodology.md](docs/methodology.md).

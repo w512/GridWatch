@@ -24,6 +24,7 @@ type Server struct {
 	NoTimings     bool
 	Cache         bool // reuse the common prefix with an earlier conversation
 	HideCached    bool // do so without saying how much
+	BadToolArgs   bool // answer tool requests with broken JSON
 	DraftAccept   int  // percent of drafted tokens kept; 0: no drafts reported
 
 	sem chan struct{}
@@ -79,6 +80,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Messages  []struct{ Content string }
 		MaxTokens int `json:"max_tokens"`
+		Tools     []json.RawMessage
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -89,6 +91,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	for _, m := range req.Messages {
 		chars += len(m.Content)
 		conversation.WriteString(m.Content)
+	}
+	for _, t := range req.Tools {
+		chars += len(t)
 	}
 	prompt := chars/4 + 8
 	if s.Context > 0 && prompt > s.Context {
@@ -134,8 +139,21 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	step := max(1, s.TokensInChunk)
-	for sent := 0; sent < req.MaxTokens; {
-		n := min(step, req.MaxTokens-sent)
+	text := req.MaxTokens
+	if len(req.Tools) > 0 {
+		text = 0
+		// One call of read_file, its arguments split over two chunks.
+		second := `"main.go"}`
+		if s.BadToolArgs {
+			second = `main.go`
+		}
+		for _, f := range []map[string]any{{"name": "read_file", "arguments": `{"path":`}, {"arguments": second}} {
+			send(map[string]any{"model": "fake-model", "choices": []any{map[string]any{"delta": map[string]any{
+				"tool_calls": []any{map[string]any{"index": 0, "function": f}}}}}})
+		}
+	}
+	for sent := 0; sent < text; {
+		n := min(step, text-sent)
 		if sent > 0 && !wait(n, s.DecodeTPS) {
 			return
 		}

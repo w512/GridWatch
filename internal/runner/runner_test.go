@@ -203,3 +203,36 @@ func TestSpec(t *testing.T) {
 		t.Errorf("edit flags %q", f)
 	}
 }
+
+func TestTools(t *testing.T) {
+	for _, bad := range []bool{false, true} {
+		srv := httptest.NewServer((&fake.Server{Cache: true, PrefillTPS: 40000, BadToolArgs: bad}).Handler())
+		c, _ := client.New(client.Options{BaseURL: srv.URL + "/v1"})
+		r := runner.New(runner.Options{Client: c, Repeat: 2, Tests: []suite.Test{suite.Tools(4000)}})
+		go func() {
+			for range r.Events() {
+			}
+		}()
+		run, err := r.Run(context.Background())
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		points := run.Tests[0].Points
+		for _, p := range points {
+			want := 2
+			if bad {
+				want = 0
+			}
+			if len(p.Samples) != 2 || p.ValidTools != want || p.ToolCall.Median <= 0 {
+				t.Errorf("bad=%v %s: %d samples, %d valid, %s%s %v", bad, p.Label, len(p.Samples), p.ValidTools, p.Skipped, p.Error, p.Flags())
+			}
+		}
+		if got := strings.Join(points[0].Flags(), ";"); strings.Contains(got, "cache") {
+			t.Errorf("cold request reused a prompt: %s", got)
+		}
+		if points[1].CachedTokens < 2000 {
+			t.Errorf("second request cached %v", points[1].CachedTokens)
+		}
+	}
+}
