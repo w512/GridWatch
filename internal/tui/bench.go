@@ -328,8 +328,8 @@ func (m *model) View() tea.View {
 	b.WriteString(box.Width(inner+4).Render(status) + "\n")
 	if m.gpu != nil && !m.done {
 		if r, ok := m.gpu.Latest(); ok {
-			line := fmt.Sprintf("GPU %s W %s  %s °C  %s MHz  %s%%  %.1f/%.1f GB", report.Num(r.PowerW), accent.Render(sparkline(m.watts)),
-				report.Num(r.TempC), report.Num(r.CoreMHz), report.Num(r.UtilPct), r.VRAMUsedMB/1024, r.VRAMTotalMB/1024)
+			line := fmt.Sprintf("GPU %s W %s  %s °C  %s MHz  %.0f%%  %.1f/%.1f GB", report.Num(r.PowerW), accent.Render(sparkline(m.watts)),
+				report.Num(r.TempC), report.Num(r.CoreMHz), r.UtilPct, r.VRAMUsedMB/1024, r.VRAMTotalMB/1024)
 			if r.Throttled {
 				line += warn.Render("  thermal slowdown")
 			}
