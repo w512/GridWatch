@@ -22,7 +22,7 @@ type watcher struct {
 	source gpu.Source // nil: nothing to do
 	run    *report.Run
 	seen   time.Time // readings up to here are in the timeline
-	start  float64   // temperature at the start
+	start  float64   // first temperature seen; a sleeping card reports none
 }
 
 func newWatcher(source gpu.Source, run, prior *report.Run) *watcher {
@@ -55,6 +55,9 @@ func (w *watcher) update() {
 			MemMHz: r.MemMHz, UtilPct: r.UtilPct, VRAMMB: r.VRAMUsedMB, Throttled: r.Throttled,
 		})
 		w.seen = r.At
+		if w.start <= 0 {
+			w.start = r.TempC
+		}
 	}
 	// Samples taken before a resume have no readings here and stay as they are.
 	for _, t := range w.run.Tests {
@@ -103,6 +106,7 @@ func (w *watcher) settle(ctx context.Context) {
 // cool waits for a card that is much warmer than when the run began, so that one
 // test does not slow down the next.
 func (r *Runner) cool(ctx context.Context, w *watcher) {
+	w.update()
 	if w.source == nil || w.start <= 0 {
 		return
 	}
