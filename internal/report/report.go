@@ -86,6 +86,7 @@ type Point struct {
 	ToolCall   stats.Summary `json:"tool_call_ms"`
 	ValidTools int           `json:"valid_tool_samples,omitempty"`
 	ColdTTFT   stats.Summary `json:"cold_ttft_ms"`
+	AnswerTPS  stats.Summary `json:"answer_tps"`
 }
 
 // Sample is one repetition. Zero means "not measured".
@@ -102,6 +103,7 @@ type Sample struct {
 	ServerPrefillTPS float64 `json:"server_prefill_tps,omitempty"`
 	ServerDecodeTPS  float64 `json:"server_decode_tps,omitempty"`
 	AggregateTPS     float64 `json:"aggregate_tps,omitempty"`
+	AnswerTPS        float64 `json:"answer_tps,omitempty"` // content only; estimated after reasoning
 	DraftN           int     `json:"draft_n,omitempty"`
 	DraftAccepted    int     `json:"draft_accepted,omitempty"`
 	ToolCalls        int     `json:"tool_calls,omitempty"`
@@ -140,6 +142,7 @@ func (p *Point) Summarise() {
 	slices.Sort(cached)
 	p.CachedTokens = stats.Quantile(cached, 0.5)
 	p.ColdTTFT = of(func(s Sample) float64 { return s.ColdTTFTms })
+	p.AnswerTPS = of(func(s Sample) float64 { return s.AnswerTPS })
 	p.ToolCall = of(func(s Sample) float64 { return s.ToolCallMs })
 	p.DraftN, p.DraftAccepted, p.ValidTools = 0, 0, 0
 	for _, s := range p.Samples {
@@ -239,7 +242,7 @@ func (r *Run) WriteText(w io.Writer) {
 		case "tools":
 			fmt.Fprintln(tw, "system prompt\tprompt\tcached\tTTFT ms\tcall ready ms\tvalid calls\t")
 		case "spec":
-			fmt.Fprintln(tw, "output\tdecode t/s\tsrv decode\tdrafted\taccepted\t× prose\t")
+			fmt.Fprintln(tw, "output\tanswer t/s\tall t/s\tsrv all\tdrafted\taccepted\t× prose\t")
 		default:
 			fmt.Fprintln(tw, "point\tTTFT ms\tprefill t/s\tdecode t/s\tsrv prefill\tsrv decode\ttotal t/s\t")
 		}
@@ -271,8 +274,8 @@ func (r *Run) WriteText(w io.Writer) {
 				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t%d/%d\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
 					Num(p.TTFT.Median), Num(p.ToolCall.Median), p.ValidTools, len(p.Samples))
 			case "spec":
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t\n", p.Label, Num(p.DecodeTPS.Median), Num(p.ServerDecode.Median),
-					p.DraftN, p.Accepted(), t.timesFirst(p))
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t\n", p.Label, Num(p.AnswerTPS.Median), Num(p.DecodeTPS.Median),
+					Num(p.ServerDecode.Median), p.DraftN, p.Accepted(), t.answerTimesFirst(p))
 			default:
 				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n", p.Label, Num(p.TTFT.Median), Num(p.PrefillTPS.Median),
 					Num(p.DecodeTPS.Median), Num(p.ServerPrefill.Median), Num(p.ServerDecode.Median), Num(p.AggregateTPS.Median))
@@ -333,6 +336,15 @@ func (t *Test) OverFirst(p *Point, get func(*Point) float64) float64 {
 		return 0
 	}
 	return max(0, get(p)-get(t.Points[0]))
+}
+
+// answerTimesFirst is p's answer speed relative to the first point's.
+func (t *Test) answerTimesFirst(p *Point) string {
+	first := t.Points[0].AnswerTPS.Median
+	if first <= 0 || p.AnswerTPS.Median <= 0 {
+		return "–"
+	}
+	return fmt.Sprintf("%.2f", p.AnswerTPS.Median/first)
 }
 
 // ModelName is the best name known for the measured model.

@@ -264,6 +264,8 @@ type Result struct {
 	LastToken    time.Duration
 	Total        time.Duration
 	TokenTimes   []time.Duration // arrival of every chunk that carried text
+	// ContentChunks counts the chunks among them that carried content.
+	ContentChunks int
 
 	Usage   *Usage
 	Timings *ServerTimings
@@ -410,6 +412,9 @@ func (c *Client) Chat(ctx context.Context, r Request, progress Progress) (*Resul
 						res.LastToolCall = at
 					}
 					content.WriteString(text)
+					if text != "" {
+						res.ContentChunks++
+					}
 					reasoning.WriteString(think)
 					if len(res.TokenTimes) == 0 {
 						res.FirstToken = at

@@ -3,6 +3,9 @@ package suite
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/w512/gridwatch/internal/client"
 )
 
 func TestEdited(t *testing.T) {
@@ -31,5 +34,19 @@ func TestSpecTopicsDiffer(t *testing.T) {
 		if a == b {
 			t.Errorf("%s: repetitions ask for the same text", specKinds[v-1].label)
 		}
+	}
+}
+
+func TestAnswerRate(t *testing.T) {
+	// 100 chunks of reasoning, then 50 of answer over one second; two tokens
+	// in every chunk.
+	res := &client.Result{TokenTimes: make([]time.Duration, 150), ContentChunks: 50,
+		FirstContent: 2 * time.Second, LastToken: 3 * time.Second}
+	if got := answerRate(res, 300); got != 99 {
+		t.Errorf("rate %v, want 99", got)
+	}
+	res.ContentChunks = 5
+	if got := answerRate(res, 300); got != 0 {
+		t.Errorf("a few tokens give no rate, got %v", got)
 	}
 }

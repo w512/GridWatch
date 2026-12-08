@@ -198,7 +198,7 @@ func headline(test string, p *report.Point) string {
 	case "cache":
 		v = report.Num(p.TTFT.Median) + dim.Render(fmt.Sprintf(" ms ttft, %.0f of %.0f tokens cached", p.CachedTokens, p.PromptTokens.Median))
 	case "spec":
-		v = report.Num(p.DecodeTPS.Median) + dim.Render(" t/s, drafts accepted "+p.Accepted())
+		v = report.Num(p.AnswerTPS.Median) + dim.Render(" t/s answer, drafts accepted "+p.Accepted())
 	case "tools":
 		v = report.Num(p.TTFT.Median) + dim.Render(fmt.Sprintf(" ms ttft, call ready %s ms, valid %d/%d", report.Num(p.ToolCall.Median), p.ValidTools, len(p.Samples)))
 	case "vision":

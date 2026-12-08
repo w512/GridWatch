@@ -25,7 +25,10 @@ const (
 	// For the other kinds, when the model reasons although asked not to.
 	thinkingAnswer = 4096
 
-	flagBadEdit = "the answer is not the file with the edit"
+	flagBadEdit   = "the answer is not the file with the edit"
+	flagEstimated = "answer speed is an estimate: its tokens are counted by its share of the chunks"
+	// Fewer answer tokens than this give no meaningful rate.
+	minAnswerTokens = 32
 )
 
 // Each repetition takes another topic: some speculators remember earlier
@@ -102,6 +105,11 @@ func Spec() Test {
 					if res.Reasoning != "" {
 						s.Flags = append(s.Flags, "part of the output was reasoning")
 					}
+					if res.Reasoning == "" {
+						s.AnswerTPS = s.DecodeTPS
+					} else if s.AnswerTPS = answerRate(res, s.CompletionTokens); s.AnswerTPS > 0 {
+						s.Flags = append(s.Flags, flagEstimated)
+					}
 					if res.Content == "" {
 						s.Flags = append(s.Flags, "the token limit ran out before the answer began")
 					} else if v == editKind && !edited(res.Content) {
@@ -111,6 +119,21 @@ func Spec() Test {
 				})
 		},
 	}
+}
+
+// answerRate is the speed of the answer that follows reasoning. The server
+// counts both together, so the answer's tokens are estimated by its share of the
+// chunks, which is exact when every chunk holds one token.
+func answerRate(res *client.Result, completionTokens int) float64 {
+	if len(res.TokenTimes) == 0 {
+		return 0
+	}
+	tokens := float64(completionTokens) * float64(res.ContentChunks) / float64(len(res.TokenTimes))
+	span := res.LastToken - res.FirstContent
+	if tokens < minAnswerTokens || span <= 0 {
+		return 0
+	}
+	return (tokens - 1) / span.Seconds()
 }
 
 // refusesNoThinking recognises a server that rejects unknown request fields.

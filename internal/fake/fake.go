@@ -195,9 +195,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 				"tool_calls": []any{map[string]any{"index": 0, "function": f}}}}}})
 		}
 	}
-	if n := min(thinking, text); n > 0 {
-		send(map[string]any{"model": "fake-model", "choices": []any{map[string]any{"delta": map[string]any{"reasoning_content": strings.Repeat("hmm ", n)}}}})
-		text -= n
+	for range min(thinking, text) {
+		send(map[string]any{"model": "fake-model", "choices": []any{map[string]any{"delta": map[string]any{"reasoning_content": "hmm "}}}})
+		text--
 	}
 	for sent := 0; sent < text; {
 		n := min(step, text-sent)

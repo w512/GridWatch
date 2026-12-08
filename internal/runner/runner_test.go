@@ -339,5 +339,8 @@ func TestSpecReasoning(t *testing.T) {
 			strings.Contains(flags, "before the answer") {
 			t.Errorf("%s: %d tokens, flags %q", name, p.Samples[0].CompletionTokens, flags)
 		}
+		if strings.Contains(flags, "estimate") != tc.marked {
+			t.Errorf("%s: an estimate must be marked as one: %q", name, flags)
+		}
 	}
 }
