@@ -23,7 +23,7 @@ const (
 	editNew    = `"[redacted]"`
 	editAnswer = 4096
 	// For the other kinds, when the model reasons although asked not to.
-	thinkingAnswer = 4096
+	thinkingAnswer = 8192
 
 	flagBadEdit   = "the answer is not the file with the edit"
 	flagEstimated = "answer speed is an estimate: its tokens are counted by its share of the chunks"

@@ -316,7 +316,7 @@ func TestSpecReasoning(t *testing.T) {
 		marked bool // as holding reasoning
 	}{
 		"obeys":   {&fake.Server{Reasoning: 600, ObeysNoThink: true}, 512, false},
-		"ignores": {&fake.Server{Reasoning: 600}, 4096, true},
+		"ignores": {&fake.Server{Reasoning: 600}, 8192, true},
 		"rejects": {&fake.Server{Strict: true}, 512, false},
 	} {
 		srv := httptest.NewServer(tc.server.Handler())
