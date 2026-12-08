@@ -4,7 +4,7 @@
 
 GridWatch measures any server with an OpenAI-compatible API the way a client sees it: long prompts, a filling context window and several requests at once. It is one static binary with a live terminal UI, a headless mode and a JSON report. It is the companion of [GridCore](https://github.com/w512/GridCore), which schedules work on one GPU.
 
-Status: early. `bench` has twelve tests; HTML reports, comparisons, GPU power sampling and `gridwatch watch` are not written yet.
+Status: early. `bench` has twelve tests; HTML reports, comparisons and `gridwatch watch` are not written yet.
 
 ## Quickstart
 
@@ -48,6 +48,10 @@ In the terminal UI: `p` pauses before the next request, `s` skips the current te
 | `thermal` (`full`) | ten minutes of continuous generation | speed minute by minute |
 
 How each number is computed: [docs/methodology.md](docs/methodology.md).
+
+## GPU power and temperature
+
+Add `-gpu local`, or `-gpu ssh://user@host` when the server is another machine (or `gpu:` in the target). The report then holds a timeline of the card and, per point, watts, temperature, clock and tokens per second per watt. NVIDIA (`nvidia-smi`) and AMD on Linux are supported. SSH must log in without a password prompt; GridWatch only reads.
 
 ## Targets, keys and TLS
 

@@ -27,6 +27,7 @@ type Target struct {
 	Model     string `yaml:"model"`
 	Context   int    `yaml:"context"` // tokens per request, if the server does not tell
 	Notes     string `yaml:"notes"`
+	GPU       string `yaml:"gpu"` // local, ssh://user@host or none
 }
 
 // Config is a gridwatch.yaml file.

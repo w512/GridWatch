@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/w512/gridwatch/internal/client"
+	"github.com/w512/gridwatch/internal/gpu"
 	"github.com/w512/gridwatch/internal/prompt"
 	"github.com/w512/gridwatch/internal/report"
 	"github.com/w512/gridwatch/internal/suite"
@@ -33,6 +34,8 @@ type Options struct {
 	// Resume is an unfinished run of the same suite: its finished tests are
 	// kept, the others are measured.
 	Resume *report.Run
+	// GPU is sampled alongside the run; nil: no card to watch.
+	GPU gpu.Source
 }
 
 // Runner executes one run.
@@ -132,7 +135,9 @@ func (r *Runner) Run(ctx context.Context) (*report.Run, error) {
 			run.Warnings = append(run.Warnings, "run resumed on "+at.Format("2006-01-02 15:04 UTC")+": tests were measured at different times")
 		}
 	}
+	watch := newWatcher(o.GPU, run, prior)
 	save := func() {
+		watch.update()
 		if o.Out == "" || !r.saveOK {
 			return
 		}
@@ -193,6 +198,7 @@ func (r *Runner) Run(ctx context.Context) (*report.Run, error) {
 		if i < len(run.Tests) && run.Tests[i].Done {
 			continue
 		}
+		r.cool(ctx, watch)
 		testCtx, skip := context.WithCancel(ctx)
 		r.mu.Lock()
 		r.skip = skip
@@ -210,6 +216,7 @@ func (r *Runner) Run(ctx context.Context) (*report.Run, error) {
 		failed := slices.ContainsFunc(out.Points, func(p *report.Point) bool { return p.Error != "" })
 		out.Done = ctx.Err() == nil && !failed
 		skip()
+		watch.settle(ctx) // the last readings of the test are still on their way
 		save()
 	}
 	if ctx.Err() != nil {

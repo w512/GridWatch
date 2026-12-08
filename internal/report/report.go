@@ -37,6 +37,27 @@ type Run struct {
 	Calibration prompt.Calibration `json:"calibration"`
 	Tests       []*Test            `json:"tests"`
 	Warnings    []string           `json:"warnings,omitempty"`
+	GPU         *GPU               `json:"gpu,omitempty"`
+}
+
+// GPU is what was sampled from the graphics card during the run.
+type GPU struct {
+	Source      string     `json:"source"` // "local" or an SSH address
+	Name        string     `json:"name"`
+	VRAMTotalMB float64    `json:"vram_total_mb,omitempty"`
+	Timeline    []GPUPoint `json:"timeline"`
+}
+
+// GPUPoint is one reading. Zero means unknown.
+type GPUPoint struct {
+	T         float64 `json:"t"` // seconds since the run started
+	PowerW    float64 `json:"w,omitempty"`
+	TempC     float64 `json:"c,omitempty"`
+	CoreMHz   float64 `json:"core_mhz,omitempty"`
+	MemMHz    float64 `json:"mem_mhz,omitempty"`
+	UtilPct   float64 `json:"util,omitempty"`
+	VRAMMB    float64 `json:"vram_mb,omitempty"`
+	Throttled bool    `json:"throttled,omitempty"`
 }
 
 // Target identifies what was measured. It never holds credentials.
@@ -95,10 +116,22 @@ type Point struct {
 	AnswerTPS  stats.Summary `json:"answer_tps"`
 	Total      stats.Summary `json:"total_ms"`
 	Generated  stats.Summary `json:"completion_tokens"`
+	PowerW     stats.Summary `json:"power_w"`
+	TempC      stats.Summary `json:"temp_max_c"`
+	CoreMHz    stats.Summary `json:"core_mhz"`
+	PerWatt    stats.Summary `json:"tokens_per_joule"` // generation t/s per watt
 }
 
 // Sample is one repetition. Zero means "not measured".
 type Sample struct {
+	Started time.Time `json:"started,omitzero"` // when the request was sent
+
+	// GPU during the request; zero without enough readings.
+	PowerW       float64 `json:"power_w,omitempty"`        // mean over the request
+	DecodePowerW float64 `json:"decode_power_w,omitempty"` // mean from the first token on
+	TempMaxC     float64 `json:"temp_max_c,omitempty"`
+	CoreMHz      float64 `json:"core_mhz,omitempty"`
+
 	PromptTokens     int     `json:"prompt_tokens"`
 	CompletionTokens int     `json:"completion_tokens"`
 	CachedTokens     int     `json:"cached_tokens,omitempty"`
@@ -153,6 +186,16 @@ func (p *Point) Summarise() {
 	p.AnswerTPS = of(func(s Sample) float64 { return s.AnswerTPS })
 	p.Total = of(func(s Sample) float64 { return s.TotalMs })
 	p.Generated = of(func(s Sample) float64 { return float64(s.CompletionTokens) })
+	p.PowerW = of(func(s Sample) float64 { return s.PowerW })
+	p.TempC = of(func(s Sample) float64 { return s.TempMaxC })
+	p.CoreMHz = of(func(s Sample) float64 { return s.CoreMHz })
+	p.PerWatt = of(func(s Sample) float64 {
+		if s.DecodePowerW <= 0 {
+			return 0
+		}
+		// Several streams are served by one card: their sum counts.
+		return max(s.AggregateTPS, s.DecodeTPS) / s.DecodePowerW
+	})
 	p.ToolCall = of(func(s Sample) float64 { return s.ToolCallMs })
 	p.DraftN, p.DraftAccepted, p.ValidTools = 0, 0, 0
 	for _, s := range p.Samples {
@@ -245,6 +288,9 @@ func Num(v float64) string {
 // WriteText prints the run as plain tables: medians, client side unless marked.
 func (r *Run) WriteText(w io.Writer) {
 	fmt.Fprintf(w, "%s  %s  model %s  suite %s ×%d\n", r.Target.Name, r.Target.URL, r.ModelName(), r.Suite, r.Repeat)
+	if g := r.GPU; g != nil {
+		fmt.Fprintf(w, "GPU  %s  (%s)\n", g.Name, g.Source)
+	}
 	for _, t := range r.Tests {
 		fmt.Fprintf(w, "\n%s\n", t.Title)
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
@@ -319,6 +365,7 @@ func (r *Run) WriteText(w io.Writer) {
 		for _, n := range notes {
 			fmt.Fprintln(w, n)
 		}
+		t.writeGPU(w)
 	}
 	if len(r.Warnings) > 0 {
 		fmt.Fprintln(w, "\nWarnings:")
@@ -386,6 +433,27 @@ func (t *Test) SessionMs() float64 {
 		sum += p.Total.Median
 	}
 	return sum
+}
+
+// writeGPU adds the card's side of a test, when it was sampled.
+func (t *Test) writeGPU(w io.Writer) {
+	if !slices.ContainsFunc(t.Points, func(p *Point) bool { return p.PowerW.N+p.TempC.N > 0 }) {
+		return
+	}
+	fmt.Fprintln(w)
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+	fmt.Fprintln(tw, "GPU\tW\tmax °C\tcore MHz\tt/s per W\t")
+	for _, p := range t.Points {
+		if len(p.Samples) == 0 {
+			continue
+		}
+		perWatt := "–"
+		if v := p.PerWatt.Median; v > 0 {
+			perWatt = fmt.Sprintf("%.2f", v)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t\n", p.Label, Num(p.PowerW.Median), Num(p.TempC.Max), Num(p.CoreMHz.Median), perWatt)
+	}
+	tw.Flush()
 }
 
 // ModelName is the best name known for the measured model.

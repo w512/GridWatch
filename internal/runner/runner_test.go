@@ -11,6 +11,7 @@ import (
 
 	"github.com/w512/gridwatch/internal/client"
 	"github.com/w512/gridwatch/internal/fake"
+	"github.com/w512/gridwatch/internal/gpu"
 	"github.com/w512/gridwatch/internal/report"
 	"github.com/w512/gridwatch/internal/runner"
 	"github.com/w512/gridwatch/internal/suite"
@@ -441,5 +442,70 @@ func TestReplay(t *testing.T) {
 	}
 	if last < 18000 || last > 28000 || test.SessionMs() <= 0 {
 		t.Errorf("session ends at %v tokens, %v ms", last, test.SessionMs())
+	}
+}
+
+// steady is a card that draws 100 W, measured every 10 ms since start.
+type steady struct {
+	start     time.Time
+	throttled bool
+}
+
+func (s steady) at(t time.Time) gpu.Reading {
+	return gpu.Reading{At: t, Name: "Test card", PowerW: 100, TempC: 60, CoreMHz: 2000, VRAMTotalMB: 1024, Throttled: s.throttled}
+}
+func (s steady) Describe() string            { return "local" }
+func (s steady) Latest() (gpu.Reading, bool) { return s.at(time.Now()), true }
+func (s steady) Between(from, to time.Time) (out []gpu.Reading) {
+	const step = 10 * time.Millisecond
+	for t := s.start.Add((from.Sub(s.start)/step + 1) * step); !t.After(to); t = t.Add(step) {
+		if t.After(s.start) {
+			out = append(out, s.at(t))
+		}
+	}
+	return out
+}
+
+func TestGPU(t *testing.T) {
+	srv := httptest.NewServer((&fake.Server{DecodeTPS: 2000, PrefillTPS: 20000}).Handler())
+	defer srv.Close()
+	c, _ := client.New(client.Options{BaseURL: srv.URL + "/v1"})
+	out := filepath.Join(t.TempDir(), "run.json")
+	r := runner.New(runner.Options{Client: c, Repeat: 1, Out: out, GPU: steady{start: time.Now().Add(-time.Second), throttled: true},
+		Tests: []suite.Test{suite.Decode([]int{0}), suite.Concurrency([]int{2})}})
+	go func() {
+		for range r.Events() {
+		}
+	}()
+	if _, err := r.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	run, err := report.Load(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := run.GPU
+	if g == nil || g.Name != "Test card" || len(g.Timeline) < 20 {
+		t.Fatalf("gpu %+v", g)
+	}
+	for i := 1; i < len(g.Timeline); i++ {
+		if g.Timeline[i].T <= g.Timeline[i-1].T {
+			t.Fatalf("timeline not in order at %d: %v", i, g.Timeline[i-1:i+1])
+		}
+	}
+	d, parallel := run.Tests[0].Points[0], run.Tests[1].Points[0]
+	if d.PowerW.Median != 100 || d.TempC.Max != 60 || d.PerWatt.Median != d.DecodeTPS.Median/100 {
+		t.Errorf("decode gpu %+v %+v, decode %v", d.PowerW, d.PerWatt, d.DecodeTPS.Median)
+	}
+	if parallel.PerWatt.Median != parallel.AggregateTPS.Median/100 {
+		t.Errorf("parallel streams count together: %v of %v", parallel.PerWatt.Median, parallel.AggregateTPS.Median)
+	}
+	if f := d.Flags(); len(f) != 1 || f[0] != "GPU thermal slowdown" {
+		t.Errorf("flags %v", f)
+	}
+	var text strings.Builder
+	run.WriteText(&text)
+	if !strings.Contains(text.String(), "t/s per W") || !strings.Contains(text.String(), "Test card") {
+		t.Errorf("text report:\n%s", text.String())
 	}
 }

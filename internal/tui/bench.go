@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/w512/gridwatch/internal/gpu"
 	"github.com/w512/gridwatch/internal/report"
 	"github.com/w512/gridwatch/internal/runner"
 	"github.com/w512/gridwatch/internal/suite"
@@ -58,10 +59,12 @@ type model struct {
 	paused, quitting, done  bool
 	err                     error
 	width, height           int
+	gpu                     gpu.Source
+	watts                   []float64
 }
 
 func newModel(run *runner.Runner, cancel context.CancelFunc, o runner.Options) *model {
-	m := &model{run: run, cancel: cancel, repeat: o.Repeat, start: time.Now(), width: 100,
+	m := &model{run: run, cancel: cancel, repeat: o.Repeat, start: time.Now(), width: 100, gpu: o.GPU,
 		title: fmt.Sprintf("%s · %s · suite %s ×%d", o.Target.Name, o.Target.URL, o.Suite, o.Repeat)}
 	for i, t := range o.Tests {
 		state := &testState{t: t}
@@ -98,6 +101,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case tickMsg:
+		if m.gpu != nil && !m.done {
+			if r, ok := m.gpu.Latest(); ok {
+				m.watts = append(m.watts, r.PowerW)
+				if len(m.watts) > 30 {
+					m.watts = m.watts[1:]
+				}
+			}
+		}
 		return m, tick()
 	case tea.KeyPressMsg:
 		switch msg.String() {
@@ -315,6 +326,16 @@ func (m *model) View() tea.View {
 			m.last.PromptTokens, report.Num(m.last.TTFTms), report.Num(m.last.PrefillTPS), report.Num(m.last.DecodeTPS)))
 	}
 	b.WriteString(box.Width(inner+4).Render(status) + "\n")
+	if m.gpu != nil && !m.done {
+		if r, ok := m.gpu.Latest(); ok {
+			line := fmt.Sprintf("GPU %s W %s  %s °C  %s MHz  %s%%  %.1f/%.1f GB", report.Num(r.PowerW), accent.Render(sparkline(m.watts)),
+				report.Num(r.TempC), report.Num(r.CoreMHz), report.Num(r.UtilPct), r.VRAMUsedMB/1024, r.VRAMTotalMB/1024)
+			if r.Throttled {
+				line += warn.Render("  thermal slowdown")
+			}
+			b.WriteString(" " + lipgloss.NewStyle().MaxWidth(inner+2).Render(line) + "\n")
+		}
+	}
 
 	// Lines left for the results: the screen minus what is above and below.
 	// Lines left for results: the screen without what is above, the borders,

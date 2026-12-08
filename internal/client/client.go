@@ -268,6 +268,7 @@ type ServerTimings struct {
 // Result is one finished completion with its timeline. Durations are measured
 // from the moment the request was sent.
 type Result struct {
+	Start        time.Time // when the request was sent
 	Model        string
 	FinishReason string
 	Content      string
@@ -379,7 +380,7 @@ func (c *Client) Chat(ctx context.Context, r Request, progress Progress) (*Resul
 	}
 	defer resp.Body.Close()
 
-	res := &Result{}
+	res := &Result{Start: start}
 	var content, reasoning strings.Builder
 	done := false
 	br := bufio.NewReader(resp.Body)

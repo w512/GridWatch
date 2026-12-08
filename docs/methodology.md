@@ -39,6 +39,12 @@ Without reasoning, answer t/s equals decode t/s. After reasoning it is (answer t
 
 **Resumed runs.** `-resume` keeps the tests that ran to their end, including those skipped on purpose, and measures the others again from their first point, with the saved prompt calibration. It refuses a different URL, model, request class or context size. The report keeps when it was resumed and warns that its tests were measured at different times.
 
+**GPU** (`-gpu local` or `ssh://user@host`). The card is read about four times a second for the whole run: power, temperature, core and memory clocks, load and memory in use. NVIDIA cards are read with `nvidia-smi`, AMD cards on Linux from sysfs (temperature is the "edge" sensor); macOS is not supported yet. With several cards the one with the most memory is taken, or `?gpu=N`. Readings are stamped when they arrive on the client.
+
+Per request, from the readings between sending it and its end: mean power, highest temperature and mean core clock; none if fewer than two readings fall into the request. **t/s per W** is the generation speed (all streams together for parallel requests) divided by the mean power from the first token to the end, so it is the same as tokens per joule. Power is the card's as reported by the driver, not the machine's at the wall. A request during which the NVIDIA driver reports a thermal slowdown is marked; for AMD cards look at the clocks and temperature.
+
+Between tests, if the card is more than 10 °C warmer than at the start of the run, GridWatch waits until it has cooled, at most two minutes.
+
 **Flags.** A point is marked when something could distort it: part of the prompt came from cache, the answer was shorter than asked (after one retry), a parallel stream waited in the queue, or the server sent no usage and token counts are estimates.
 
 **Context window.** Points that do not fit the context reported by llama-server's `/props` (or `-ctx`) are skipped. Without that information they are tried, and skipped if the server refuses the prompt.

@@ -173,6 +173,9 @@ func combine(results []*client.Result) report.Sample {
 	var first, last time.Duration
 	for i, res := range results {
 		m := Measure(res, longAnswer, true)
+		if i == 0 || res.Start.Before(s.Started) {
+			s.Started = res.Start
+		}
 		s.PromptTokens += m.PromptTokens
 		s.CompletionTokens += m.CompletionTokens
 		s.DraftN += m.DraftN

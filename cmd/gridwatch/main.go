@@ -17,6 +17,7 @@ import (
 
 	"github.com/w512/gridwatch/internal/client"
 	"github.com/w512/gridwatch/internal/config"
+	"github.com/w512/gridwatch/internal/gpu"
 	"github.com/w512/gridwatch/internal/prompt"
 	"github.com/w512/gridwatch/internal/report"
 	"github.com/w512/gridwatch/internal/runner"
@@ -88,8 +89,8 @@ func run(ctx context.Context, args []string) error {
 }
 
 type targetFlags struct {
-	config, target, url, model, keyEnv, pin, class string
-	insecure                                       bool
+	config, target, url, model, keyEnv, pin, class, gpu string
+	insecure                                            bool
 }
 
 func (f *targetFlags) register(fs *flag.FlagSet) {
@@ -100,6 +101,7 @@ func (f *targetFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.keyEnv, "api-key-env", "", "environment variable holding the API key")
 	fs.StringVar(&f.pin, "pin", "", "SHA-256 fingerprint of the server certificate")
 	fs.BoolVar(&f.insecure, "insecure", false, "do not verify TLS (recorded in the report)")
+	fs.StringVar(&f.gpu, "gpu", "", "sample the card: local, ssh://[user@]host[:port][?gpu=N] or none")
 	fs.StringVar(&f.class, "class", "", "GridCore request class: interactive, background or batch")
 }
 
@@ -107,6 +109,7 @@ type resolved struct {
 	client  *client.Client
 	target  report.Target
 	context int
+	gpu     string // empty: do not sample
 }
 
 func (f *targetFlags) resolve() (*resolved, error) {
@@ -164,7 +167,13 @@ func (f *targetFlags) resolve() (*resolved, error) {
 	case t.Insecure:
 		tls = "NOT VERIFIED"
 	}
-	return &resolved{client: c, context: t.Context,
+	if f.gpu != "" {
+		t.GPU = f.gpu
+	}
+	if t.GPU == "none" {
+		t.GPU = ""
+	}
+	return &resolved{client: c, context: t.Context, gpu: t.GPU,
 		target: report.Target{Name: name, URL: c.SafeURL(), Model: t.Model, Class: f.class, TLS: tls, Notes: t.Notes}}, nil
 }
 
@@ -249,6 +258,15 @@ func bench(ctx context.Context, args []string) error {
 		Resume: prior,
 		Client: r.client, Target: r.target, Version: version, Suite: *preset, Tests: tests,
 		Repeat: *repeat, Context: r.context, Pause: *pause, Timeout: *timeout, Out: path,
+	}
+	if r.gpu != "" {
+		// A run is worth having without the card's numbers too.
+		if sampler, err := gpu.Start(ctx, r.gpu); err != nil {
+			fmt.Fprintf(os.Stderr, "gridwatch: not sampling the GPU (%s): %v\n", r.gpu, err)
+		} else {
+			defer sampler.Stop()
+			opts.GPU = sampler
+		}
 	}
 	run := runner.New(opts)
 	var result *report.Run
@@ -341,6 +359,16 @@ func probe(ctx context.Context, args []string) error {
 			return "yes"
 		}
 		return "no"
+	}
+	if r.gpu != "" {
+		if sampler, err := gpu.Start(ctx, r.gpu); err != nil {
+			fmt.Println("gpu       unavailable:", err)
+		} else {
+			g, _ := sampler.Latest()
+			sampler.Stop()
+			fmt.Printf("gpu       %s, %s W, %s °C, memory %.1f of %.1f GB\n", g.Name, report.Num(g.PowerW), report.Num(g.TempC),
+				g.VRAMUsedMB/1024, g.VRAMTotalMB/1024)
+		}
 	}
 	fmt.Println("served   ", res.Model)
 	fmt.Printf("usage     %s (prompt %d, completion %d)\n", yes(res.Usage != nil), s.PromptTokens, s.CompletionTokens)

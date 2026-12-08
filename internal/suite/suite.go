@@ -130,7 +130,7 @@ func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond)
 // Measure turns one completion into a sample. maxTokens is what was asked for;
 // short answers are flagged when expectFull is set.
 func Measure(res *client.Result, maxTokens int, expectFull bool) report.Sample {
-	s := report.Sample{TTFTms: ms(res.FirstToken), FirstContentMs: ms(res.FirstContent), TotalMs: ms(res.Total)}
+	s := report.Sample{Started: res.Start, TTFTms: ms(res.FirstToken), FirstContentMs: ms(res.FirstContent), TotalMs: ms(res.Total)}
 	if res.Usage != nil {
 		s.PromptTokens, s.CompletionTokens, s.CachedTokens = res.Usage.PromptTokens, res.Usage.CompletionTokens, res.Usage.CachedTokens
 	} else {
