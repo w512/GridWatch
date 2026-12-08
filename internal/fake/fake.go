@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,8 +22,33 @@ type Server struct {
 	Slots         int     // parallel requests; 0: unlimited
 	NoUsage       bool
 	NoTimings     bool
+	Cache         bool // reuse the common prefix with an earlier conversation
+	HideCached    bool // do so without saying how much
 
 	sem chan struct{}
+
+	mu   sync.Mutex
+	seen []string // recent conversations, newest last
+}
+
+// reuse returns how many leading characters of conversation were seen before
+// and remembers it together with the reply.
+func (s *Server) reuse(conversation, reply string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	best := 0
+	for _, old := range s.seen {
+		n := 0
+		for n < len(old) && n < len(conversation) && old[n] == conversation[n] {
+			n++
+		}
+		best = max(best, n)
+	}
+	s.seen = append(s.seen, conversation+reply)
+	if len(s.seen) > 8 {
+		s.seen = s.seen[1:]
+	}
+	return best
 }
 
 // Handler serves /v1/models, /v1/chat/completions and /props.
@@ -58,8 +84,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	chars := 0
+	var conversation strings.Builder
 	for _, m := range req.Messages {
 		chars += len(m.Content)
+		conversation.WriteString(m.Content)
 	}
 	prompt := chars/4 + 8
 	if s.Context > 0 && prompt > s.Context {
@@ -85,6 +113,14 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 	}
+	cached := 0
+	if s.Cache {
+		cached = s.reuse(conversation.String(), strings.Repeat("word ", req.MaxTokens)) / 4
+	}
+	said := cached
+	if s.HideCached {
+		said = 0
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	flush := w.(http.Flusher)
 	send := func(v any) {
@@ -93,7 +129,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		flush.Flush()
 	}
 	flush.Flush()
-	if !wait(prompt, s.PrefillTPS) {
+	if !wait(prompt-cached, s.PrefillTPS) {
 		return
 	}
 	step := max(1, s.TokensInChunk)
@@ -108,10 +144,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "length"}}})
 	last := map[string]any{"choices": []any{}}
 	if !s.NoUsage {
-		last["usage"] = map[string]any{"prompt_tokens": prompt, "completion_tokens": req.MaxTokens}
+		last["usage"] = map[string]any{"prompt_tokens": prompt, "completion_tokens": req.MaxTokens,
+			"prompt_tokens_details": map[string]any{"cached_tokens": said}}
 	}
 	if !s.NoTimings {
-		last["timings"] = map[string]any{"prompt_n": prompt, "prompt_per_second": s.PrefillTPS, "predicted_n": req.MaxTokens, "predicted_per_second": s.DecodeTPS}
+		last["timings"] = map[string]any{"cache_n": said, "prompt_n": prompt - said, "prompt_per_second": s.PrefillTPS, "predicted_n": req.MaxTokens, "predicted_per_second": s.DecodeTPS}
 	}
 	send(last)
 	fmt.Fprint(w, "data: [DONE]\n\n")

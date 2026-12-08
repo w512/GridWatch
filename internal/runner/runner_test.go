@@ -99,3 +99,79 @@ func TestInterruptKeepsPartialResults(t *testing.T) {
 		t.Fatalf("partial report not saved: %v", err)
 	}
 }
+
+func TestCache(t *testing.T) {
+	const turns = 3
+	for _, tc := range []struct {
+		name   string
+		server *fake.Server
+		flag   string // expected on later turns; empty: none
+		cached bool
+	}{
+		{"reused", &fake.Server{Cache: true, PrefillTPS: 20000}, "", true},
+		{"reused silently", &fake.Server{Cache: true, HideCached: true, PrefillTPS: 20000}, "much faster than the first", false},
+		{"no cache", &fake.Server{PrefillTPS: 20000}, "history was read again", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(tc.server.Handler())
+			defer srv.Close()
+			c, _ := client.New(client.Options{BaseURL: srv.URL + "/v1"})
+			r := runner.New(runner.Options{Client: c, Repeat: 2, Tests: []suite.Test{suite.Cache(4000, turns)}})
+			done := 0
+			finished := make(chan struct{})
+			go func() {
+				defer close(finished)
+				for e := range r.Events() {
+					if e.Kind == suite.PointDone {
+						done++
+					}
+				}
+			}()
+			run, err := r.Run(context.Background())
+			<-finished
+			if err != nil || done != turns {
+				t.Fatalf("err %v, %d points reported", err, done)
+			}
+			points := run.Tests[0].Points
+			if f := points[0].Flags(); len(f) != 0 {
+				t.Errorf("first turn flagged: %v", f)
+			}
+			for i, p := range points[1:] {
+				if len(p.Samples) != 2 {
+					t.Fatalf("%s: %d samples, %s%s", p.Label, len(p.Samples), p.Skipped, p.Error)
+				}
+				// Every turn carries the history of the ones before it.
+				if p.PromptTokens.Median <= points[i].PromptTokens.Median {
+					t.Errorf("%s: prompt did not grow", p.Label)
+				}
+				flags := strings.Join(p.Flags(), "; ")
+				if (tc.flag == "") != (flags == "") || !strings.Contains(flags, tc.flag) {
+					t.Errorf("%s: flags %q, want %q", p.Label, flags, tc.flag)
+				}
+				if (p.CachedTokens > 3000) != tc.cached || p.PrefillTPS.N != 0 {
+					t.Errorf("%s: cached %v, prefill %v", p.Label, p.CachedTokens, p.PrefillTPS)
+				}
+			}
+		})
+	}
+}
+
+func TestCacheNeedsContext(t *testing.T) {
+	srv := httptest.NewServer((&fake.Server{Context: 3500}).Handler())
+	defer srv.Close()
+	c, _ := client.New(client.Options{BaseURL: srv.URL + "/v1"})
+	r := runner.New(runner.Options{Client: c, Repeat: 1, Tests: []suite.Test{suite.Cache(4000, 2)}})
+	go func() {
+		for range r.Events() {
+		}
+	}()
+	run, err := r.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range run.Tests[0].Points {
+		if p.Skipped == "" || len(p.Samples) != 0 {
+			t.Errorf("%s must be skipped", p.Label)
+		}
+	}
+}

@@ -194,6 +194,8 @@ func headline(test string, p *report.Point) string {
 	switch test {
 	case "prefill":
 		v = report.Num(p.PrefillTPS.Median) + dim.Render(" t/s, ttft "+report.Num(p.TTFT.Median)+" ms")
+	case "cache":
+		v = report.Num(p.TTFT.Median) + dim.Render(fmt.Sprintf(" ms ttft, %.0f of %.0f tokens cached", p.CachedTokens, p.PromptTokens.Median))
 	case "concurrency":
 		v = report.Num(p.AggregateTPS.Median) + dim.Render(" t/s total, "+report.Num(p.DecodeTPS.Median)+" each")
 	default:
@@ -272,7 +274,7 @@ func (m *model) View() tea.View {
 		}
 		fmt.Fprintf(&res, "%s %s", mark, t.t.Title)
 		for _, p := range t.points {
-			fmt.Fprintf(&res, "\n    %5s  %s", p.Label, headline(t.t.ID, p))
+			fmt.Fprintf(&res, "\n    %6s  %s", p.Label, headline(t.t.ID, p))
 		}
 	}
 	b.WriteString(box.Width(inner+4).Render(res.String()) + "\n")

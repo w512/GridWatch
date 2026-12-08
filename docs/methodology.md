@@ -11,11 +11,13 @@ All times are taken with a monotonic clock on the client, from the moment the re
 | srv prefill, srv decode | llama.cpp's own `timings`, when the server sends them; shown next to the client numbers, never mixed with them |
 | gaps, stalls | time between consecutive chunks; a stall is a gap over 250 ms |
 
-Every point is measured `-repeat` times (3 by default) and reported as the median; the JSON keeps every sample, p90, minimum and maximum. Each test starts with one unrecorded warmup request.
+Every point is measured `-repeat` times (3 by default) and reported as the median; the JSON keeps every sample, p90, minimum and maximum. In the cache test a repetition is a whole conversation. Each test starts with one unrecorded warmup request.
 
 **Prompt length.** Tokenizers differ, so each run first calibrates characters per token on the server with two requests. The text is generated: varied prose and code, the same body on every machine for a given point and repetition.
 
-**Prompt cache.** Every prompt starts with a random nonce so that an earlier request cannot be reused. If the server still reports cached tokens, the sample is flagged.
+**Prompt cache.** Outside the cache test, every prompt starts with a random nonce so that an earlier request cannot be reused. If the server still reports cached tokens, the sample is flagged.
+
+**Conversation cache** (`cache`). One repetition is a conversation of five turns: a prompt of about 20K tokens, then four short questions. Each request carries the whole history, including the server's own answers (their text, not their reasoning), as a chat client would; answers are limited to 64 tokens. Reported per turn: prompt tokens, cached tokens as the server states them (llama.cpp's `cache_n` or `usage.prompt_tokens_details.cached_tokens`; the median counts zeros), TTFT, and TTFT as a share of turn 1. A later turn counts as reused if the cached tokens cover at least half of the previous turn's prompt. Otherwise it is marked: "history was read again", or, if it still took less than half the time of turn 1, "server reports no reuse, but the turn was much faster than the first". No prefill rate is given for later turns, and no decode rate for any turn. The test is skipped if the whole conversation does not fit the context.
 
 **Flags.** A point is marked when something could distort it: part of the prompt came from cache, the answer was shorter than asked (after one retry), a parallel stream waited in the queue, or the server sent no usage and token counts are estimates.
 

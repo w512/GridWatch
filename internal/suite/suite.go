@@ -111,6 +111,8 @@ func (e *Env) progress(test, point string, rep int) client.Progress {
 	}
 }
 
+const flagCached = "prompt partly served from cache"
+
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
 // Measure turns one completion into a sample. maxTokens is what was asked for;
@@ -151,7 +153,7 @@ func Measure(res *client.Result, maxTokens int, expectFull bool) report.Sample {
 		s.Flags = append(s.Flags, "no text in the response")
 	}
 	if s.PromptTokens > 200 && s.CachedTokens > s.PromptTokens/10 {
-		s.Flags = append(s.Flags, "prompt partly served from cache")
+		s.Flags = append(s.Flags, flagCached)
 	}
 	if expectFull && s.CompletionTokens < maxTokens*9/10 {
 		s.Flags = append(s.Flags, "short answer")

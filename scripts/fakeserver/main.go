@@ -19,7 +19,7 @@ func main() {
 	ctx := flag.Int("ctx", 40000, "context tokens per request")
 	slots := flag.Int("slots", 2, "parallel requests")
 	flag.Parse()
-	s := &fake.Server{PrefillTPS: *prefill, DecodeTPS: *decode, Context: *ctx, Slots: *slots}
+	s := &fake.Server{PrefillTPS: *prefill, DecodeTPS: *decode, Context: *ctx, Slots: *slots, Cache: true}
 	log.Println("fake model on http://" + *addr + "/v1")
 	log.Fatal(http.ListenAndServe(*addr, s.Handler()))
 }

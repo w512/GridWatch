@@ -215,6 +215,7 @@ var presets = map[string]func() []Test{
 		return []Test{
 			Prefill([]int{k, 4 * k, 8 * k, 16 * k, 32 * k, 64 * k, 128 * k}),
 			Decode([]int{0, 8 * k, 32 * k, 64 * k}),
+			Cache(20*k, 5),
 			Concurrency([]int{1, 2, 3, 4}),
 		}
 	},
@@ -231,7 +232,7 @@ func Select(spec string) ([]Test, error) {
 		all := presets["standard"]()
 		i := slices.IndexFunc(all, func(t Test) bool { return t.ID == strings.TrimSpace(id) })
 		if i < 0 {
-			return nil, fmt.Errorf("unknown suite or test %q (suites: quick, standard; tests: prefill, decode, concurrency)", id)
+			return nil, fmt.Errorf("unknown suite or test %q (suites: quick, standard; tests: prefill, decode, cache, concurrency)", id)
 		}
 		out = append(out, all[i])
 	}

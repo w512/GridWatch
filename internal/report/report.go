@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -75,6 +76,9 @@ type Point struct {
 	ServerPrefill stats.Summary `json:"server_prefill_tps"`
 	ServerDecode  stats.Summary `json:"server_decode_tps"`
 	AggregateTPS  stats.Summary `json:"aggregate_tps"`
+	PromptTokens  stats.Summary `json:"prompt_tokens"`
+	// Median over all samples: zero cached tokens is a result, not a gap.
+	CachedTokens float64 `json:"cached_tokens_median"`
 }
 
 // Sample is one repetition. Zero means "not measured".
@@ -117,6 +121,13 @@ func (p *Point) Summarise() {
 	p.ServerPrefill = of(func(s Sample) float64 { return s.ServerPrefillTPS })
 	p.ServerDecode = of(func(s Sample) float64 { return s.ServerDecodeTPS })
 	p.AggregateTPS = of(func(s Sample) float64 { return s.AggregateTPS })
+	p.PromptTokens = of(func(s Sample) float64 { return float64(s.PromptTokens) })
+	cached := make([]float64, len(p.Samples))
+	for i, s := range p.Samples {
+		cached[i] = float64(s.CachedTokens)
+	}
+	slices.Sort(cached)
+	p.CachedTokens = stats.Quantile(cached, 0.5)
 }
 
 // Flags lists the distinct flags of the point's samples.
@@ -184,7 +195,12 @@ func (r *Run) WriteText(w io.Writer) {
 	for _, t := range r.Tests {
 		fmt.Fprintf(w, "\n%s\n", t.Title)
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-		fmt.Fprintln(tw, "point\tTTFT ms\tprefill t/s\tdecode t/s\tsrv prefill\tsrv decode\ttotal t/s\t")
+		cache := t.ID == "cache"
+		if cache {
+			fmt.Fprintln(tw, "point\tprompt\tcached\tTTFT ms\tof turn 1\t")
+		} else {
+			fmt.Fprintln(tw, "point\tTTFT ms\tprefill t/s\tdecode t/s\tsrv prefill\tsrv decode\ttotal t/s\t")
+		}
 		var notes []string
 		for _, p := range t.Points {
 			if p.Skipped != "" || p.Error != "" {
@@ -193,8 +209,13 @@ func (r *Run) WriteText(w io.Writer) {
 			if len(p.Samples) == 0 {
 				continue
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n", p.Label, Num(p.TTFT.Median), Num(p.PrefillTPS.Median),
-				Num(p.DecodeTPS.Median), Num(p.ServerPrefill.Median), Num(p.ServerDecode.Median), Num(p.AggregateTPS.Median))
+			if cache {
+				fmt.Fprintf(tw, "%s\t%.0f\t%.0f\t%s\t%s\t\n", p.Label, p.PromptTokens.Median, p.CachedTokens,
+					Num(p.TTFT.Median), t.ofFirst(p))
+			} else {
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n", p.Label, Num(p.TTFT.Median), Num(p.PrefillTPS.Median),
+					Num(p.DecodeTPS.Median), Num(p.ServerPrefill.Median), Num(p.ServerDecode.Median), Num(p.AggregateTPS.Median))
+			}
 			if f := p.Flags(); len(f) > 0 {
 				notes = append(notes, fmt.Sprintf("  %s: %s", p.Label, strings.Join(f, "; ")))
 			}
@@ -213,6 +234,15 @@ func (r *Run) WriteText(w io.Writer) {
 			fmt.Fprintln(w, "  "+s)
 		}
 	}
+}
+
+// ofFirst is p's time to first token as a share of the first point's.
+func (t *Test) ofFirst(p *Point) string {
+	first := t.Points[0].TTFT.Median
+	if first <= 0 || p.TTFT.Median <= 0 {
+		return "–"
+	}
+	return fmt.Sprintf("%.0f%%", 100*p.TTFT.Median/first)
 }
 
 // ModelName is the best name known for the measured model.

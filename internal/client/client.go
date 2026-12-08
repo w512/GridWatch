@@ -191,9 +191,16 @@ func (c *Client) Props(ctx context.Context) (Props, error) {
 	return Props{ContextPerSlot: out.Default.NCtx, Slots: out.TotalSlots, Model: model, Build: out.BuildInfo}, nil
 }
 
+// Message is an earlier turn of a conversation.
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
 // Request is one chat completion.
 type Request struct {
 	System    string
+	History   []Message // between the system prompt and User
 	User      string
 	MaxTokens int
 }
@@ -261,11 +268,12 @@ type chunk struct {
 
 // Chat streams one completion.
 func (c *Client) Chat(ctx context.Context, r Request, progress Progress) (*Result, error) {
-	messages := []map[string]string{}
+	messages := []Message{}
 	if r.System != "" {
-		messages = append(messages, map[string]string{"role": "system", "content": r.System})
+		messages = append(messages, Message{Role: "system", Content: r.System})
 	}
-	messages = append(messages, map[string]string{"role": "user", "content": r.User})
+	messages = append(messages, r.History...)
+	messages = append(messages, Message{Role: "user", Content: r.User})
 	body := map[string]any{
 		"messages":       messages,
 		"max_tokens":     r.MaxTokens,
