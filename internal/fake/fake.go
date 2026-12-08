@@ -27,6 +27,9 @@ type Server struct {
 	HideCached    bool // do so without saying how much
 	Remember      int  // conversations kept for reuse; default 8
 	NoVision      bool // refuse images
+	Reasoning     int  // tokens of reasoning before the answer
+	ObeysNoThink  bool // no reasoning when the request asks for none
+	Strict        bool // reject chat_template_kwargs
 	BadToolArgs   bool // answer tool requests with broken JSON
 	DraftAccept   int  // percent of drafted tokens kept; 0: no drafts reported
 
@@ -94,10 +97,21 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		Messages  []struct{ Content json.RawMessage }
 		MaxTokens int `json:"max_tokens"`
 		Tools     []json.RawMessage
+		Kwargs    *struct {
+			EnableThinking *bool `json:"enable_thinking"`
+		} `json:"chat_template_kwargs"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if req.Kwargs != nil && s.Strict {
+		http.Error(w, `{"error":{"message":"unknown field chat_template_kwargs"}}`, http.StatusBadRequest)
+		return
+	}
+	thinking := s.Reasoning
+	if s.ObeysNoThink && req.Kwargs != nil && req.Kwargs.EnableThinking != nil && !*req.Kwargs.EnableThinking {
+		thinking = 0
 	}
 	chars := 0
 	var conversation strings.Builder
@@ -180,6 +194,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			send(map[string]any{"model": "fake-model", "choices": []any{map[string]any{"delta": map[string]any{
 				"tool_calls": []any{map[string]any{"index": 0, "function": f}}}}}})
 		}
+	}
+	if n := min(thinking, text); n > 0 {
+		send(map[string]any{"model": "fake-model", "choices": []any{map[string]any{"delta": map[string]any{"reasoning_content": strings.Repeat("hmm ", n)}}}})
+		text -= n
 	}
 	for sent := 0; sent < text; {
 		n := min(step, text-sent)

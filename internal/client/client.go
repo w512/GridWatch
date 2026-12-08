@@ -226,6 +226,9 @@ type Request struct {
 	Images    []string // data URLs, shown to the model before User's text
 	Preamble  string   // text before the images
 	Class     string   // GridCore request class; overrides the client's
+	// NoThinking asks a reasoning model to answer right away. It sets a chat
+	// template argument that servers and templates are free to ignore.
+	NoThinking bool
 }
 
 // Usage is the token accounting reported by the server.
@@ -337,6 +340,9 @@ func (c *Client) Chat(ctx context.Context, r Request, progress Progress) (*Resul
 			tools[i] = map[string]any{"type": "function", "function": t}
 		}
 		body["tools"] = tools
+	}
+	if r.NoThinking {
+		body["chat_template_kwargs"] = map[string]any{"enable_thinking": false}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {

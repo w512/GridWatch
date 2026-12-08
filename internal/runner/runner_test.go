@@ -307,3 +307,37 @@ func TestFullOnlyTests(t *testing.T) {
 		}
 	}
 }
+
+func TestSpecReasoning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		server *fake.Server
+		tokens int  // completion tokens of the prose sample
+		marked bool // as holding reasoning
+	}{
+		"obeys":   {&fake.Server{Reasoning: 600, ObeysNoThink: true}, 512, false},
+		"ignores": {&fake.Server{Reasoning: 600}, 4096, true},
+		"rejects": {&fake.Server{Strict: true}, 512, false},
+	} {
+		srv := httptest.NewServer(tc.server.Handler())
+		c, _ := client.New(client.Options{BaseURL: srv.URL + "/v1"})
+		r := runner.New(runner.Options{Client: c, Repeat: 1, Tests: []suite.Test{suite.Spec()}})
+		go func() {
+			for range r.Events() {
+			}
+		}()
+		run, err := r.Run(context.Background())
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := run.Tests[0].Points[0]
+		if len(p.Samples) != 1 {
+			t.Fatalf("%s: %s%s", name, p.Skipped, p.Error)
+		}
+		flags := strings.Join(p.Flags(), ";")
+		if p.Samples[0].CompletionTokens != tc.tokens || strings.Contains(flags, "reasoning") != tc.marked ||
+			strings.Contains(flags, "before the answer") {
+			t.Errorf("%s: %d tokens, flags %q", name, p.Samples[0].CompletionTokens, flags)
+		}
+	}
+}
