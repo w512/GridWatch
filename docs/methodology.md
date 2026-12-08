@@ -1,0 +1,24 @@
+# Methodology
+
+All times are taken with a monotonic clock on the client, from the moment the request is sent. Requests use streaming, `temperature: 0`, a fixed `seed` and `stream_options.include_usage`.
+
+| Number | Definition |
+|---|---|
+| TTFT | arrival of the first chunk with reasoning or content text |
+| prefill t/s | (prompt tokens − cached tokens) / TTFT; includes network and queueing |
+| decode t/s | (completion tokens − 1) / (last chunk − first chunk); tokens come from `usage`, because speculative decoding puts several into one chunk |
+| total t/s | parallel test: all completion tokens / (last chunk of any stream − first chunk of any stream) |
+| srv prefill, srv decode | llama.cpp's own `timings`, when the server sends them; shown next to the client numbers, never mixed with them |
+| gaps, stalls | time between consecutive chunks; a stall is a gap over 250 ms |
+
+Every point is measured `-repeat` times (3 by default) and reported as the median; the JSON keeps every sample, p90, minimum and maximum. Each test starts with one unrecorded warmup request.
+
+**Prompt length.** Tokenizers differ, so each run first calibrates characters per token on the server with two requests. The text is generated: varied prose and code, the same body on every machine for a given point and repetition.
+
+**Prompt cache.** Every prompt starts with a random nonce so that an earlier request cannot be reused. If the server still reports cached tokens, the sample is flagged.
+
+**Flags.** A point is marked when something could distort it: part of the prompt came from cache, the answer was shorter than asked (after one retry), a parallel stream waited in the queue, or the server sent no usage and token counts are estimates.
+
+**Context window.** Points that do not fit the context reported by llama-server's `/props` (or `-ctx`) are skipped. Without that information they are tried, and skipped if the server refuses the prompt.
+
+**Live rate.** The number on screen during a run counts chunks and is approximate. The terminal UI never sits between the network and the clock.

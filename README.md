@@ -1,0 +1,52 @@
+# GridWatch
+
+**What does your local LLM server actually deliver?**
+
+GridWatch measures any server with an OpenAI-compatible API the way a client sees it: long prompts, a filling context window and several requests at once. It is one static binary with a live terminal UI, a headless mode and a JSON report. It is the companion of [GridCore](https://github.com/w512/GridCore), which schedules work on one GPU.
+
+Status: early. `bench` has three tests; HTML reports, comparisons, GPU power sampling and `gridwatch watch` are not written yet.
+
+## Quickstart
+
+```sh
+make build
+bin/gridwatch probe -url http://127.0.0.1:8080/v1
+bin/gridwatch bench -url http://127.0.0.1:8080/v1
+```
+
+No GPU or model at hand: `go run ./scripts/fakeserver` and point `-url` at `http://127.0.0.1:8099/v1`.
+
+## Commands
+
+| | |
+|---|---|
+| `gridwatch bench` | run a suite (`-suite quick`, `standard` or `prefill,decode,concurrency`), `-repeat`, `-headless`, `-out` |
+| `gridwatch probe` | one short request: models, context, usage and timings support |
+| `gridwatch report RUN.json` | print a saved run |
+| `gridwatch pin https://host:port` | certificate fingerprint for `tls_pin` |
+| `gridwatch targets` | list the targets in the config |
+
+In the terminal UI: `p` pauses before the next request, `s` skips the current test, `q` stops and saves.
+
+## Tests
+
+| Test | What it varies | What it reports |
+|---|---|---|
+| `prefill` | prompt length, 1K to 128K tokens | time to first token, prompt tokens/s |
+| `decode` | context already filled before generating | generation tokens/s |
+| `concurrency` | requests sent at once | tokens/s in total and per stream, queueing |
+
+How each number is computed: [docs/methodology.md](docs/methodology.md).
+
+## Targets, keys and TLS
+
+Copy [gridwatch.example.yaml](gridwatch.example.yaml) to `gridwatch.yaml`, then `gridwatch bench -target NAME`.
+
+- API keys are read from environment variables (or an `env_file`); they are never written to reports or error messages.
+- A self-signed server is trusted by pinning its certificate (`tls_pin`): any other certificate fails the handshake before anything is sent.
+- `-insecure` exists, and the report records that TLS was not verified.
+- With GridCore, `-class background` or `batch` sends the matching `X-GridCore-Class`.
+
+## License
+
+MIT
