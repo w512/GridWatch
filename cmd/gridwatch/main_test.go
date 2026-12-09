@@ -42,4 +42,18 @@ func TestResumeKeepsModel(t *testing.T) {
 	if err := bench(context.Background(), append(args, "-resume", runs[0])); err != nil {
 		t.Fatal(err)
 	}
+
+	// A finished run takes further tests, but not another suite.
+	if err := bench(context.Background(), append(args, "-resume", runs[0], "-suite", "concurrency")); err == nil {
+		t.Error("a suite without the saved tests must be refused")
+	}
+	if err := bench(context.Background(), append(args, "-resume", runs[0], "-suite", "decode,concurrency")); err != nil {
+		t.Fatal(err)
+	}
+	if run, err = report.Load(runs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if len(run.Tests) != 2 || !run.Tests[1].Done || run.Suite != "decode,concurrency" {
+		t.Errorf("suite %q, %d tests", run.Suite, len(run.Tests))
+	}
 }

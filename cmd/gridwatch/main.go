@@ -32,6 +32,7 @@ const usage = `gridwatch measures local LLM servers through their OpenAI-compati
 Usage:
   gridwatch bench   [-target NAME | -url URL] [-suite quick|standard|full|LIST] [-headless]
   gridwatch bench   -resume RUN.json            measure what an unfinished run lacks
+  gridwatch bench   -resume RUN.json -suite S   add the tests of a larger suite to a run
   gridwatch probe   [-target NAME | -url URL]   one short request: what the server offers
   gridwatch report  [-html] [-md] RUN.json      print a saved run, or write its pages
   gridwatch compare [-out FILE.html] [-md] [NAME=]A.json B.json …
@@ -206,12 +207,17 @@ func bench(ctx context.Context, args []string) error {
 		}
 		given := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-		for _, name := range []string{"suite", "repeat", "ctx", "out"} {
+		for _, name := range []string{"repeat", "ctx", "out"} {
 			if given[name] {
 				return fmt.Errorf("-%s comes from the saved run, do not give it with -resume", name)
 			}
 		}
-		*preset, *repeat = prior.Suite, prior.Repeat
+		*repeat = prior.Repeat
+		if !given["suite"] {
+			*preset = prior.Suite
+		} else if err := suite.Extends(*preset, prior.Suite); err != nil {
+			return err
+		}
 		if tf.target == "" && tf.url == "" {
 			if prior.Target.Name == "adhoc" {
 				tf.url = prior.Target.URL

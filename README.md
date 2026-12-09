@@ -27,7 +27,7 @@ No GPU or model at hand: `go run ./scripts/fakeserver` and point `-url` at `http
 | `gridwatch pin https://host:port` | certificate fingerprint for `tls_pin` |
 | `gridwatch targets` | list the targets in the config |
 
-A run that was interrupted, or in which a test failed, is continued with `gridwatch bench -resume runs/run-….json`. Finished tests are kept, the others are measured again from their start, and the file is updated in place. The target must be the same and still serve the same model.
+A run that was interrupted, or in which a test failed, is continued with `gridwatch bench -resume runs/run-….json`. Finished tests are kept, the others are measured again from their start, and the file is updated in place. The target must be the same and still serve the same model. With `-suite` a run is extended: `-resume RUN.json -suite full` adds to a `standard` run the tests it lacks.
 
 In the terminal UI: `p` pauses before the next request, `s` skips the current test, `q` stops and saves.
 

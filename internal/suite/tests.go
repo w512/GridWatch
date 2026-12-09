@@ -238,6 +238,24 @@ var presets = map[string]func() []Test{
 	},
 }
 
+// Extends checks that the larger suite starts with every test of the smaller
+// one, with the same points, so that a run of the smaller can be continued.
+func Extends(larger, smaller string) error {
+	l, err := Select(larger)
+	if err != nil {
+		return err
+	}
+	s, err := Select(smaller)
+	if err != nil {
+		return err
+	}
+	same := func(a, b Test) bool { return a.ID == b.ID && slices.Equal(a.Points, b.Points) }
+	if len(s) > len(l) || !slices.EqualFunc(s, l[:len(s)], same) {
+		return fmt.Errorf("suite %q does not start with the tests of %q: a run cannot be continued with it", larger, smaller)
+	}
+	return nil
+}
+
 // Select resolves a preset name or a comma-separated list of test ids (taken
 // from the full preset).
 func Select(spec string) ([]Test, error) {
